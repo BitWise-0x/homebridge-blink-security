@@ -461,6 +461,110 @@ describe('BlinkPushListener', () => {
     listener.stop();
   });
 
+  it('looks up the client id when the homescreen names the hardware instead', async () => {
+    const pending = newSignInPending();
+    writeState({ pending });
+    const { receiver } = fakeReceiver();
+    const http = vi.fn(async (req: { url: string }) => {
+      if (req.url.endsWith('/oauth/token')) {
+        return {
+          status: 200,
+          data: { access_token: 'a', refresh_token: 'r', expires_in: 3600 },
+          headers: {},
+        };
+      }
+      if (req.url.endsWith('/tier_info')) {
+        return {
+          status: 200,
+          data: { tier: 'e006', account_id: 1234 },
+          headers: {},
+        };
+      }
+      if (req.url.endsWith('/homescreen')) {
+        return {
+          status: 200,
+          data: {},
+          headers: { 'client-id': pending.hardwareId },
+        };
+      }
+      if (req.url.endsWith('/api/v2/users/info')) {
+        return {
+          status: 200,
+          data: { account_id: 1234, client_id: 555 },
+          headers: {},
+        };
+      }
+      return { status: 200, data: {}, headers: {} };
+    });
+    const listener = new BlinkPushListener(makeLog(), dir, vi.fn(), {
+      signInCallback: `https://applinks.blink.com/signin/callback?code=C0DE&state=${pending.state}`,
+      receiverFactory: (() => receiver) as unknown as ReceiverFactory,
+      http: http as unknown as PushHttp,
+    });
+    await listener.start();
+    expect(http).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://rest-e006.immedia-semi.com/clients/555/update',
+      })
+    );
+    expect(readState().session.clientId).toBe('555');
+    listener.stop();
+  });
+
+  it('corrects a saved session that holds the hardware id as its client', async () => {
+    writeState({ session: { ...session, clientId: 'HW' } });
+    const { receiver } = fakeReceiver();
+    const http = vi.fn(async (req: { url: string }) => ({
+      status: 200,
+      data: req.url.endsWith('/api/v2/users/info')
+        ? { account_id: 1234, client_id: '987' }
+        : {},
+      headers: {},
+    }));
+    const log = makeLog();
+    const listener = new BlinkPushListener(log, dir, vi.fn(), {
+      receiverFactory: (() => receiver) as unknown as ReceiverFactory,
+      http: http as unknown as PushHttp,
+    });
+    await listener.start();
+    expect(http).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://rest-e006.immedia-semi.com/clients/987/update',
+      })
+    );
+    expect(readState().session.clientId).toBe('987');
+    expect(log.info).toHaveBeenCalledWith('Blink push notifications connected');
+    listener.stop();
+  });
+
+  it.each([
+    ['another account', { account_id: 4321, client_id: 987 }],
+    ['no client', { account_id: 1234 }],
+    ['a client that is not an id', { account_id: 1234, client_id: [987] }],
+    ['the hardware id again', { account_id: 1234, client_id: 'HW' }],
+  ])('does not take a client id from %s', async (_, info) => {
+    vi.useFakeTimers();
+    writeState({ session: { ...session, clientId: 'HW' } });
+    const { receiver } = fakeReceiver();
+    const http = vi.fn(async (req: { url: string }) => ({
+      status: 200,
+      data: req.url.endsWith('/api/v2/users/info') ? info : {},
+      headers: {},
+    }));
+    const log = makeLog();
+    const listener = new BlinkPushListener(log, dir, vi.fn(), {
+      receiverFactory: (() => receiver) as unknown as ReceiverFactory,
+      http: http as unknown as PushHttp,
+    });
+    await listener.start();
+    expect(
+      http.mock.calls.filter(c => c[0].url.endsWith('/update'))
+    ).toHaveLength(0);
+    expect(readState().session.clientId).toBe('HW');
+    expect(log.warn).toHaveBeenCalled();
+    listener.stop();
+  });
+
   it('finishes the sign-in when the callback is saved to config.json, without a restart', async () => {
     const configPath = path.join(dir, 'config.json');
     const writeConfig = (callback?: string) =>
@@ -807,6 +911,29 @@ describe('BlinkPushListener', () => {
     expect(destroy).toHaveBeenCalled();
   });
 
+  it('turns push off when Blink rejects the app version on the client lookup', async () => {
+    vi.useFakeTimers();
+    writeState({ session: { ...session, clientId: 'HW' } });
+    const http = vi.fn(async () => ({ status: 426, data: {}, headers: {} }));
+    const log = makeLog();
+    const listener = new BlinkPushListener(log, dir, vi.fn(), {
+      receiverFactory: (() =>
+        fakeReceiver().receiver) as unknown as ReceiverFactory,
+      http: http as unknown as PushHttp,
+    });
+    await listener.start();
+    expect(
+      vi
+        .mocked(log.warn)
+        .mock.calls.some(c =>
+          String(c[0]).includes('turned off until the next restart')
+        )
+    ).toBe(true);
+    const calls = http.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(http.mock.calls.length).toBe(calls);
+  });
+
   it('reports connected once the token is registered', async () => {
     writeState({ session });
     const { receiver } = fakeReceiver();
@@ -919,7 +1046,7 @@ describe('signOutPushSession', () => {
 
   const stateFile = () => path.join(dir, 'blink', 'push.json');
 
-  function writeSession() {
+  function writeSession(clientId = '987') {
     fs.mkdirSync(path.join(dir, 'blink'), { recursive: true });
     fs.writeFileSync(
       stateFile(),
@@ -931,7 +1058,7 @@ describe('signOutPushSession', () => {
           expiresAt: Date.now() + 3_600_000,
           tier: 'e006',
           accountId: 1234,
-          clientId: '987',
+          clientId,
         },
       })
     );
@@ -952,6 +1079,24 @@ describe('signOutPushSession', () => {
         method: 'POST',
         url: 'https://rest-e006.immedia-semi.com/api/v4/account/1234/client/987/logout',
         headers: { Authorization: 'Bearer access', 'Client-Id': '987' },
+      })
+    );
+    expect(fs.existsSync(stateFile())).toBe(false);
+  });
+
+  it('signs out the real client when the session holds the hardware id', async () => {
+    writeSession('HW');
+    const http = vi.fn(async (req: { url: string }) => ({
+      status: 200,
+      data: req.url.endsWith('/api/v2/users/info')
+        ? { account_id: 1234, client_id: 987 }
+        : {},
+      headers: {},
+    }));
+    await signOutPushSession(makeLog(), dir, http as unknown as PushHttp);
+    expect(http).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://rest-e006.immedia-semi.com/api/v4/account/1234/client/987/logout',
       })
     );
     expect(fs.existsSync(stateFile())).toBe(false);

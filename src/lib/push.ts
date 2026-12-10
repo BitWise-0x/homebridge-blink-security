@@ -241,10 +241,11 @@ export async function signOutPushSession(
   if (session) {
     const auth = new PushAuth(session, http, () => undefined);
     try {
+      await auth.repairClientId();
       await auth.request(
         'POST',
         `/api/v4/account/${session.accountId}/client/${encodeURIComponent(
-          session.clientId
+          auth.data.clientId
         )}/logout`
       );
       log.info('Blink push: signed out');
@@ -599,11 +600,15 @@ export class BlinkPushListener {
     if (token === this.associatedToken) {
       return;
     }
-    if (!this.auth) {
+    const auth = this.auth;
+    if (!auth) {
       throw new PushSignInRequiredError('not signed in');
     }
-    const clientId = this.auth.data.clientId;
-    await this.auth.request(
+    if (await auth.repairClientId()) {
+      this.log.info('Blink push: corrected the push client id');
+    }
+    const clientId = auth.data.clientId;
+    await auth.request(
       'POST',
       `/clients/${encodeURIComponent(clientId)}/update`,
       {

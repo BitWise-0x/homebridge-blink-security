@@ -205,6 +205,48 @@ function tokenFields(
   };
 }
 
+/** Blink client ids are positive integers. */
+function isClientId(value: unknown): value is string {
+  return typeof value === 'string' && /^\d+$/.test(value) && Number(value) > 0;
+}
+
+function idString(value: unknown): string {
+  return typeof value === 'string' || Number.isSafeInteger(value)
+    ? String(value)
+    : '';
+}
+
+/** The session's client as the account reports it. */
+async function lookupClientId(
+  http: PushHttp,
+  tier: string,
+  accountId: number,
+  accessToken: string
+): Promise<string> {
+  const res = await http({
+    method: 'GET',
+    url: `${getRegionBaseURL(tier)}/api/v2/users/info`,
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 426) {
+    throw new PushAppVersionError(
+      'Blink no longer accepts the app version push uses (GET /api/v2/users/info, HTTP 426)'
+    );
+  }
+  const info = (res.data ?? {}) as Record<string, unknown>;
+  const clientId = idString(info.client_id);
+  if (
+    res.status !== 200 ||
+    idString(info.account_id) !== String(accountId) ||
+    !isClientId(clientId)
+  ) {
+    throw new Error(
+      `Blink did not report a client id for the push session (HTTP ${res.status})`
+    );
+  }
+  return clientId;
+}
+
 /** Finish a sign-in: trade the code for a session and look up its client. */
 export async function exchangeSignIn(
   http: PushHttp,
@@ -254,12 +296,16 @@ export async function exchangeSignIn(
     url: `${getRegionBaseURL(tier)}/api/v3/accounts/${accountId}/homescreen`,
     headers: auth,
   });
-  const clientId = homeRes.headers['client-id'];
-  if (homeRes.status !== 200 || !clientId) {
+  if (homeRes.status !== 200) {
     throw new Error(
       `Blink did not report a client id for the push session (HTTP ${homeRes.status})`
     );
   }
+  // Some accounts get the hardware id in Client-Id, which is not a client.
+  const header = homeRes.headers['client-id'];
+  const clientId = isClientId(header)
+    ? header
+    : await lookupClientId(http, tier, accountId, tokens.accessToken);
 
   return {
     ...tokens,
@@ -318,6 +364,25 @@ export class PushAuth {
       });
     }
     return this.renewal;
+  }
+
+  /** Replace a hardware id that 2.1.x saved as the client. True when it changed. */
+  async repairClientId(): Promise<boolean> {
+    if (isClientId(this.session.clientId)) {
+      return false;
+    }
+    if (Date.now() > this.session.expiresAt - TOKEN_EXPIRY_BUFFER_MS) {
+      await this.renew();
+    }
+    const clientId = await lookupClientId(
+      this.http,
+      this.session.tier,
+      this.session.accountId,
+      this.session.accessToken
+    );
+    this.session = { ...this.session, clientId };
+    this.onUpdate(this.session);
+    return true;
   }
 
   async request(
