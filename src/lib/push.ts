@@ -94,6 +94,7 @@ interface ReceiverLike {
   onNotification(listener: (data: Types.MessageEnvelope) => void): unknown;
   connect(): Promise<void>;
   destroy(): void;
+  readonly whenReady?: Promise<void>;
   readonly fcmToken: string;
   persistentIds: string[];
 }
@@ -111,6 +112,18 @@ const defaultReceiverFactory: ReceiverFactory = config => {
   }
   return new Ctor(config);
 };
+
+/**
+ * Every destroy() before the receiver is connected rejects whenReady, the
+ * receiver's own reconnects included, and nothing awaits that promise.
+ */
+function guardDestroy(receiver: ReceiverLike): void {
+  const destroy = receiver.destroy.bind(receiver);
+  receiver.destroy = () => {
+    receiver.whenReady?.catch(() => undefined);
+    destroy();
+  };
+}
 
 function toNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -529,6 +542,7 @@ export class BlinkPushListener {
       credentials: this.state.credentials,
       persistentIds: this.state.persistentIds ?? [],
     });
+    guardDestroy(receiver);
     this.receiver = receiver;
 
     receiver.onCredentialsChanged(({ newCredentials }) => {
@@ -544,9 +558,11 @@ export class BlinkPushListener {
     receiver.onNotification(envelope => this.handle(envelope));
 
     await receiver.connect();
-    // stop() during the connect already destroyed the receiver; registering
-    // the token now would point Blink at a listener that is gone.
-    if (this.stopped) {
+    // Dropped while it connected: destroy() could not close a socket that was
+    // not open yet, and registering the token now would point Blink at a
+    // listener that is gone.
+    if (this.stopped || this.receiver !== receiver) {
+      receiver.destroy();
       return;
     }
     await this.associate();

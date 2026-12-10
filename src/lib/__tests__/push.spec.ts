@@ -370,7 +370,7 @@ describe('BlinkPushListener', () => {
       connect: vi.fn().mockResolvedValue(undefined),
       destroy: vi.fn(),
     };
-    return { receiver, handlers };
+    return { receiver, handlers, destroy: receiver.destroy };
   }
 
   function fakeHttp(status = 200) {
@@ -685,7 +685,7 @@ describe('BlinkPushListener', () => {
 
   it('registers the token with the push session client', async () => {
     writeState({ session });
-    const { receiver } = fakeReceiver();
+    const { receiver, destroy } = fakeReceiver();
     const { http, calls } = fakeHttp();
     const listener = new BlinkPushListener(makeLog(), dir, vi.fn(), {
       receiverFactory: (() => receiver) as unknown as ReceiverFactory,
@@ -703,7 +703,7 @@ describe('BlinkPushListener', () => {
       })
     );
     listener.stop();
-    expect(receiver.destroy).toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalled();
   });
 
   it('persists push credentials and reuses them on the next start', async () => {
@@ -785,7 +785,7 @@ describe('BlinkPushListener', () => {
   it('turns push off, without retrying, when Blink rejects the app version', async () => {
     vi.useFakeTimers();
     writeState({ session });
-    const { receiver } = fakeReceiver();
+    const { receiver, destroy } = fakeReceiver();
     const http = vi.fn(async () => ({ status: 426, data: {}, headers: {} }));
     const log = makeLog();
     const listener = new BlinkPushListener(log, dir, vi.fn(), {
@@ -804,7 +804,7 @@ describe('BlinkPushListener', () => {
     const calls = http.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(http.mock.calls.length).toBe(calls);
-    expect(receiver.destroy).toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalled();
   });
 
   it('reports connected once the token is registered', async () => {
@@ -842,7 +842,7 @@ describe('BlinkPushListener', () => {
 
   it('does not register the token when stopped while connecting', async () => {
     writeState({ session, credentials: { fcm: { token: 'fcm-token' } } });
-    const { receiver } = fakeReceiver();
+    const { receiver, destroy } = fakeReceiver();
     let finishConnect = () => {};
     receiver.connect.mockReturnValueOnce(
       new Promise<void>(resolve => (finishConnect = resolve))
@@ -858,12 +858,51 @@ describe('BlinkPushListener', () => {
     listener.stop();
     finishConnect();
     await started;
-    expect(receiver.destroy).toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalledTimes(2);
     expect(calls).toHaveLength(0);
     expect(log.info).not.toHaveBeenCalledWith(
       'Blink push notifications connected'
     );
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves no unhandled rejection when the receiver is destroyed before it is ready', async () => {
+    writeState({ session, credentials: { fcm: { token: 'fcm-token' } } });
+    // Like the real receiver: destroy() rejects the pending ready promise and
+    // starts a new one, and the receiver calls it itself on every reconnect.
+    let failReady: (reason: Error) => void = () => {};
+    const newReady = () =>
+      new Promise<void>((_, reject) => (failReady = reject));
+    const { receiver: base, destroy } = fakeReceiver();
+    const receiver = { ...base, whenReady: newReady() };
+    destroy.mockImplementation(() => {
+      failReady(new Error('Client destroyed'));
+      receiver.whenReady = newReady();
+    });
+    let finishConnect = () => {};
+    receiver.connect.mockReturnValueOnce(
+      new Promise<void>(resolve => (finishConnect = resolve))
+    );
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const listener = new BlinkPushListener(makeLog(), dir, vi.fn(), {
+        receiverFactory: (() => receiver) as unknown as ReceiverFactory,
+        http: fakeHttp().http,
+      });
+      const started = listener.start();
+      await vi.waitFor(() => expect(receiver.connect).toHaveBeenCalled());
+      receiver.destroy();
+      receiver.destroy();
+      listener.stop();
+      finishConnect();
+      await started;
+      await new Promise(resolve => setImmediate(resolve));
+      expect(destroy.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 });
 
