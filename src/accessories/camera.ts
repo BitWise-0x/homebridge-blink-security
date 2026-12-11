@@ -255,6 +255,8 @@ export class CameraAccessory {
     motionService
       .getCharacteristic(this.Characteristic.MotionDetected)
       .onGet(() => this.lastMotion);
+
+    this.camera.onMotion = () => this.refreshMotion();
   }
 
   private setupBattery(): void {
@@ -437,8 +439,8 @@ export class CameraAccessory {
       });
   }
 
-  /** Push updated values to HomeKit (called from poll loop). */
-  updateState(): void {
+  /** Push updated motion to HomeKit (poll loop and motion pushes). */
+  private refreshMotion(): void {
     const motionService = this.accessory.getService(this.Service.MotionSensor);
     if (motionService) {
       this.camera
@@ -454,6 +456,11 @@ export class CameraAccessory {
           /* ignore */
         });
     }
+  }
+
+  /** Push updated values to HomeKit (called from poll loop). */
+  updateState(): void {
+    this.refreshMotion();
 
     const enabledService = this.accessory.getService(
       `enabled.${this.camera.serial}`

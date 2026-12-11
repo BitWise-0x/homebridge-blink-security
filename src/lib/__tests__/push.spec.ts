@@ -9,6 +9,7 @@ import {
   PUSH_CLIENT_NAME,
   flattenPushData,
   isDoorbellPress,
+  isMotionPush,
   parseBlinkPush,
   signOutPushSession,
   type ReceiverFactory,
@@ -20,6 +21,7 @@ import {
 } from '../pushAuth.js';
 import { Blink } from '../../devices/index.js';
 import { BlinkDoorbell } from '../../devices/doorbell.js';
+import { BlinkCamera } from '../../devices/camera.js';
 import { DEFAULT_OPTIONS } from '../config.js';
 import type { BlinkAuthClient } from '../auth.js';
 import type { HomescreenCamera } from '../../devices/base.js';
@@ -151,6 +153,49 @@ describe('parseBlinkPush', () => {
       envelope({ category: 'media', event_type: 'pir', camera_id: 42 })
     );
     expect(isDoorbellPress(event)).toBe(false);
+  });
+});
+
+describe('isMotionPush', () => {
+  const motion = (fields: Record<string, unknown>) =>
+    isMotionPush(parseBlinkPush(envelope(fields)));
+
+  it('accepts cv_motion and pir in any category', () => {
+    expect(motion({ category: 'media', event_type: 'cv_motion' })).toBe(true);
+    expect(motion({ category: 'media', event_type: 'pir' })).toBe(true);
+    expect(motion({ event_type: 'pir' })).toBe(true);
+  });
+
+  it('accepts cloud_motion and cam2sm_motion only as motion', () => {
+    expect(motion({ category: 'motion', event_type: 'cloud_motion' })).toBe(
+      true
+    );
+    expect(motion({ category: 'motion', event_type: 'cam2sm_motion' })).toBe(
+      true
+    );
+    expect(motion({ category: 'media', event_type: 'cloud_motion' })).toBe(
+      false
+    );
+    expect(motion({ event_type: 'cam2sm_motion' })).toBe(false);
+  });
+
+  it('ignores case and surrounding spaces', () => {
+    expect(motion({ category: ' Motion ', event_type: 'CLOUD_MOTION' })).toBe(
+      true
+    );
+  });
+
+  it('never treats a press or an unknown type as motion', () => {
+    expect(motion({ category: 'media', event_type: 'button_press' })).toBe(
+      false
+    );
+    expect(motion({ category: 'motion', event_type: 'button_press' })).toBe(
+      false
+    );
+    expect(motion({ category: 'motion' })).toBe(false);
+    expect(motion({ category: 'motion', event_type: 'low_battery' })).toBe(
+      false
+    );
   });
 });
 
@@ -318,6 +363,123 @@ describe('Blink.handlePushEvent', () => {
       )
     );
     expect(presses).toEqual([]);
+  });
+});
+
+describe('Blink.handlePushEvent motion', () => {
+  function device(id: number, name: string, networkId = 100) {
+    return {
+      id,
+      network_id: networkId,
+      name,
+      serial: 'X',
+      fw_version: '1',
+      type: 'catalina',
+      enabled: true,
+      thumbnail: '',
+      status: 'online',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    } as HomescreenCamera;
+  }
+
+  function blinkWith(
+    cameras: Array<{ id: number; name: string; networkId?: number }>,
+    doorbells: Array<{ id: number; name: string }> = []
+  ) {
+    const log = makeLog();
+    const blink = new Blink(
+      { isAuthenticated: false } as unknown as BlinkAuthClient,
+      log,
+      30,
+      15,
+      3600,
+      { ...DEFAULT_OPTIONS }
+    );
+    const motions: number[] = [];
+    const presses: number[] = [];
+    for (const { id, name, networkId } of cameras) {
+      const c = new BlinkCamera(device(id, name, networkId), blink);
+      c.onMotion = () => motions.push(id);
+      blink.cameras.set(id, c);
+    }
+    for (const { id, name } of doorbells) {
+      const d = new BlinkDoorbell(device(id, name), blink);
+      d.onMotion = () => motions.push(id);
+      d.onPress = () => presses.push(id);
+      blink.doorbells.set(id, d);
+    }
+    return { blink, motions, presses, log };
+  }
+
+  const motion = (fields: Record<string, unknown>) =>
+    parseBlinkPush(
+      envelope({ category: 'media', event_type: 'cv_motion', ...fields })
+    );
+
+  it('routes by camera id', () => {
+    const { blink, motions } = blinkWith([
+      { id: 1, name: 'Front' },
+      { id: 2, name: 'Back' },
+    ]);
+    blink.handlePushEvent(motion({ camera_id: 2 }));
+    expect(motions).toEqual([2]);
+  });
+
+  it('routes by camera name within the network', () => {
+    const { blink, motions } = blinkWith([
+      { id: 1, name: 'Yard', networkId: 100 },
+      { id: 2, name: 'Yard', networkId: 200 },
+    ]);
+    blink.handlePushEvent(motion({ camera_name: 'yard', network_id: 200 }));
+    expect(motions).toEqual([2]);
+  });
+
+  it('does not guess between cameras with the same name', () => {
+    const { blink, motions } = blinkWith([
+      { id: 1, name: 'Yard', networkId: 100 },
+      { id: 2, name: 'Yard', networkId: 200 },
+    ]);
+    blink.handlePushEvent(motion({ camera_name: 'Yard' }));
+    expect(motions).toEqual([]);
+  });
+
+  it('does not assume the only camera when nothing identifies it', () => {
+    const { blink, motions, log } = blinkWith([{ id: 1, name: 'Front' }]);
+    blink.handlePushEvent(motion({}));
+    expect(motions).toEqual([]);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('routes doorbell motion to its motion sensor, not a press', () => {
+    const { blink, motions, presses } = blinkWith(
+      [],
+      [{ id: 9, name: 'Front Door' }]
+    );
+    blink.handlePushEvent(motion({ event_type: 'pir', camera_id: 9 }));
+    expect(motions).toEqual([9]);
+    expect(presses).toEqual([]);
+  });
+
+  it('still routes a press to the doorbell', () => {
+    const { blink, motions, presses } = blinkWith(
+      [],
+      [{ id: 9, name: 'Front Door' }]
+    );
+    blink.handlePushEvent(motion({ event_type: 'button_press', camera_id: 9 }));
+    expect(presses).toEqual([9]);
+    expect(motions).toEqual([]);
+  });
+
+  it('ignores a stale motion push', () => {
+    const { blink, motions } = blinkWith([{ id: 1, name: 'Front' }]);
+    blink.handlePushEvent(
+      motion({
+        camera_id: 1,
+        created_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+      })
+    );
+    expect(motions).toEqual([]);
   });
 });
 

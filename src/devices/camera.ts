@@ -11,6 +11,8 @@ import { fahrenheitToCelsius } from '../lib/utils.js';
 // the homescreen `owls` array — see `isOwlDevice`.
 export const KNOWN_OWL_CODENAMES = ['owl', 'hawk', 'superior', 'chickadee'];
 
+export type CameraMotionCallback = (camera: BlinkCamera) => void;
+
 function isJpeg(data: Buffer): boolean {
   return data.length > 3 && data[0] === 0xff && data[1] === 0xd8;
 }
@@ -25,6 +27,9 @@ export class BlinkCamera extends BlinkDevice {
   private cacheThumbnail = new Map<string, Buffer>();
   // Last logged motion decision, so the poll loop only logs transitions.
   private motionTrace = '';
+  // When the newest motion push arrived; see notifyMotion.
+  private lastPushMotion = 0;
+  private _onMotion?: CameraMotionCallback;
   // When a thumbnail refresh was last requested. Kept outside `data`, which
   // each poll replaces, so a capture that fails (and leaves the URL's `ts`
   // unchanged) is not re-sent on every HomeKit snapshot request; see
@@ -163,6 +168,32 @@ export class BlinkCamera extends BlinkDevice {
     return fahrenheitToCelsius(this.data.signals?.temp ?? 0) || null;
   }
 
+  set onMotion(cb: CameraMotionCallback | undefined) {
+    this._onMotion = cb;
+  }
+
+  /**
+   * Motion reported by a Blink push notification, which arrives as motion
+   * starts instead of after the clip uploads. The push counts as a motion
+   * event in getMotionDetected, under the same arming rules as a clip.
+   * `eventTime` is Blink's time for the motion, so the arming and disarm
+   * bounds apply to when it happened, not when the push arrived; one held
+   * back while the listener was offline can be too old to count. A stamp
+   * ahead of the host clock is taken as now, so it cannot hold motion on,
+   * and an older push arriving late never replaces a newer one.
+   */
+  notifyMotion(eventTime = Date.now()): boolean {
+    if (Date.now() - eventTime >= MOTION_TRIGGER_DECAY * 1000) {
+      return false;
+    }
+    this.lastPushMotion = Math.max(
+      this.lastPushMotion,
+      Math.min(Date.now(), eventTime)
+    );
+    this._onMotion?.(this);
+    return true;
+  }
+
   async getMotionDetected(): Promise<boolean> {
     // A clip recorded while armed can surface after a disarm: recording
     // plus upload takes longer than a quick arm/trigger/disarm cycle, and
@@ -187,15 +218,19 @@ export class BlinkCamera extends BlinkDevice {
       this.networkID,
       this.cameraID
     );
-    if (!lastMotion) {
+    if (!lastMotion && !this.lastPushMotion) {
       this.traceMotion('no motion media for this camera');
       return false;
     }
 
-    // Local-storage clips use their discovery time for freshness: created_at
-    // is the recording start and may already be outside the decay window by
-    // the time the manifest surfaces the clip.
-    const recordedAt = Date.parse(lastMotion.created_at) || 0;
+    // A push marks the moment motion started, so it counts as a recording
+    // time. Local-storage clips use their discovery time for freshness:
+    // created_at is the recording start and may already be outside the
+    // decay window by the time the manifest surfaces the clip.
+    const recordedAt = Math.max(
+      Date.parse(lastMotion?.created_at ?? '') || 0,
+      this.lastPushMotion
+    );
     const eventAt = Math.max(
       recordedAt,
       this.blink.getLocalMediaTimestamp(this.cameraID)
@@ -232,7 +267,7 @@ export class BlinkCamera extends BlinkDevice {
           ? 'suppressed: predates arming'
           : 'suppressed: decayed';
     this.traceMotion(
-      `${verdict} clip=${lastMotion.created_at}`,
+      `${verdict} clip=${lastMotion?.created_at} push=${this.lastPushMotion}`,
       ` (eventAt=${eventAt}, armedAt=${armedAt})`
     );
     return fired;

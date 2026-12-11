@@ -29,6 +29,7 @@ import { ExponentialBackoff } from '../lib/utils.js';
 import {
   BlinkPushListener,
   isDoorbellPress,
+  isMotionPush,
   signOutPushSession,
   type BlinkPushEvent,
   type PushListenerOptions,
@@ -68,6 +69,12 @@ export interface CachedDoorbell {
   // For log lines only. It carries the accessory prefixes, so the device's
   // own name cannot be recovered from it.
   displayName: string;
+}
+
+// Blink's time for a push, or now when it carries none.
+function pushEventTime(event: BlinkPushEvent): number {
+  const time = event.createdAt ? Date.parse(event.createdAt) : NaN;
+  return Number.isFinite(time) ? time : Date.now();
 }
 
 export class Blink {
@@ -184,6 +191,10 @@ export class Blink {
 
   /** Route a push to the device it is about. */
   handlePushEvent(event: BlinkPushEvent): void {
+    if (isMotionPush(event)) {
+      this.handleMotionPush(event);
+      return;
+    }
     if (!isDoorbellPress(event)) {
       return;
     }
@@ -195,13 +206,51 @@ export class Blink {
       );
       return;
     }
-    const eventTime = event.createdAt ? Date.parse(event.createdAt) : NaN;
-    const fired = doorbell.notifyPress(
-      Number.isFinite(eventTime) ? eventTime : Date.now()
-    );
+    const fired = doorbell.notifyPress(pushEventTime(event));
     if (fired) {
       this.log.info(`${doorbell.name} - Doorbell pressed (push)`);
     }
+  }
+
+  private handleMotionPush(event: BlinkPushEvent): void {
+    const camera = this.findPushCamera(event);
+    if (!camera) {
+      this.log.debug(
+        `Blink push: motion for an unknown camera ` +
+          `(camera_id=${event.cameraId}, camera_name=${event.cameraName})`
+      );
+      return;
+    }
+    if (camera.notifyMotion(pushEventTime(event))) {
+      this.log.debug(`${camera.name} - Motion (push)`);
+    }
+  }
+
+  // Doorbells report motion too, so both maps are searched. Unlike a press,
+  // motion can come from any device: a lone candidate is never assumed.
+  private findPushCamera(event: BlinkPushEvent): BlinkCamera | undefined {
+    if (event.cameraId !== undefined) {
+      const byId =
+        this.cameras.get(event.cameraId) ?? this.doorbells.get(event.cameraId);
+      if (byId) {
+        return byId;
+      }
+    }
+    if (event.cameraName) {
+      const name = event.cameraName.toLowerCase();
+      const byName = [
+        ...this.cameras.values(),
+        ...this.doorbells.values(),
+      ].filter(
+        c =>
+          String(c.data?.name ?? '').toLowerCase() === name &&
+          (event.networkId === undefined || c.networkID === event.networkId)
+      );
+      if (byName.length === 1) {
+        return byName[0];
+      }
+    }
+    return undefined;
   }
 
   private findPushDoorbell(event: BlinkPushEvent): BlinkDoorbell | undefined {

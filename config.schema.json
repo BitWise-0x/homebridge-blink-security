@@ -171,10 +171,10 @@
         ]
       },
       "enable-push-notifications": {
-        "title": "Push Notifications (doorbell presses)",
+        "title": "Push Notifications (doorbell presses and motion)",
         "type": "boolean",
         "default": false,
-        "description": "Receive Blink's push notifications so doorbell presses reach HomeKit instantly, including on accounts without a Blink subscription. Needs a one-time sign-in: open the Blink link from the plugin log on a computer without the Blink app, then paste the address of the page you land on into the field below and save. Unofficial: Blink may change this protocol."
+        "description": "Receive Blink's push notifications so doorbell presses and camera motion reach HomeKit within seconds, presses also on accounts without a Blink subscription. For motion as it starts, turn on Early Notification in each camera's motion settings in the Blink app. Needs a one-time sign-in: open the Blink link from the plugin log on a computer without the Blink app, then paste the address of the page you land on into the field below and save. Unofficial: Blink may change this protocol."
       },
       "push-sign-in-callback": {
         "title": "Push sign-in callback",

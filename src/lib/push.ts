@@ -52,6 +52,15 @@ const CONFIG_POLL_MS = 2000;
 const SIGN_IN_REMINDER_MS = 5 * 60_000;
 
 const DOORBELL_EVENT_TYPES = ['button_press'];
+// Classified as ha-blink-live-events does: pir and cv_motion are motion in
+// any category, cloud_motion and cam2sm_motion only in the motion category.
+const MOTION_EVENT_TYPES = [
+  'pir',
+  'cv_motion',
+  'cloud_motion',
+  'cam2sm_motion',
+];
+const ANY_CATEGORY_MOTION_TYPES = ['pir', 'cv_motion'];
 
 export interface BlinkPushEvent {
   category?: string;
@@ -210,6 +219,17 @@ export function isDoorbellPress(event: BlinkPushEvent): boolean {
   return (
     event.eventType !== undefined &&
     DOORBELL_EVENT_TYPES.includes(event.eventType)
+  );
+}
+
+export function isMotionPush(event: BlinkPushEvent): boolean {
+  const type = event.eventType?.trim().toLowerCase();
+  if (!type || !MOTION_EVENT_TYPES.includes(type)) {
+    return false;
+  }
+  return (
+    ANY_CATEGORY_MOTION_TYPES.includes(type) ||
+    event.category?.trim().toLowerCase() === 'motion'
   );
 }
 
@@ -571,12 +591,12 @@ export class BlinkPushListener {
     this.log.info('Blink push notifications connected');
   }
 
-  /** Stop push for this run; polling keeps doorbell presses working. */
+  /** Stop push for this run; polling keeps presses and motion working. */
   private giveUp(err: Error): void {
     this.stop();
     this.log.warn(
       `Blink push notifications turned off until the next restart: ${err.message}. ` +
-        'Doorbell presses fall back to polling, which needs a Blink subscription. A plugin update is needed.'
+        'Doorbell presses and motion fall back to polling; presses then need a Blink subscription. A plugin update is needed.'
     );
   }
 
