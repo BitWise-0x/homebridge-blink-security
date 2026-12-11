@@ -57,7 +57,6 @@ export interface BlinkOptions {
   statusPollingSeconds: number;
   motionPollingSeconds: number;
   verbose: boolean;
-  debug: boolean;
   startupDiagnostic: boolean;
   enableAudio: boolean;
   liveViewTranscode: boolean;
@@ -91,7 +90,6 @@ export const DEFAULT_OPTIONS: BlinkOptions = {
   statusPollingSeconds: 20,
   motionPollingSeconds: 15,
   verbose: false,
-  debug: false,
   startupDiagnostic: false,
   enableAudio: false,
   liveViewTranscode: false,
@@ -191,7 +189,6 @@ export function normalizeConfig(
 
   opts.hideRoutineLogs = config.logging === 'quiet';
   opts.verbose = ['verbose', 'debug'].includes(config.logging ?? '');
-  opts.debug = config.logging === 'debug';
 
   const pushCallback =
     typeof config['push-sign-in-callback'] === 'string'

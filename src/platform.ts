@@ -110,6 +110,9 @@ export class BlinkSecurityPlatform implements DynamicPlatformPlugin {
     this.config = normalizeConfig(this.rawConfig, message =>
       this.log.warn(message)
     );
+    if (this.config.verbose) {
+      this.log.debug = this.log.info.bind(this.log);
+    }
     this.config.storagePath = api.user.storagePath();
     this.api = api;
 
