@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.1.3-beta.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.3-beta.1...v2.1.3-beta.2) (2026-12-11)
+
+### Bug Fixes
+
+* **log:** say which poll failed and when the next poll runs ([ca6d363](https://github.com/BitWise-0x/homebridge-blink-security/commit/ca6d36326dd339ab4158b161ddecad6e2695f172))
+
 ## [2.1.3-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.2...v2.1.3-beta.1) (2026-12-10)
 
 ### Bug Fixes
