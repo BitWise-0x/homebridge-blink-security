@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.1.3-beta.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.3-beta.1...v2.1.3-beta.2) (2026-12-11)
+
+### Bug Fixes
+
+* **log:** say which poll failed and when the next poll runs ([ca6d363](https://github.com/BitWise-0x/homebridge-blink-security/commit/ca6d36326dd339ab4158b161ddecad6e2695f172))
+
+## [2.1.3-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.2...v2.1.3-beta.1) (2026-12-10)
+
+### Bug Fixes
+
+* **push:** register the token with the account's client id ([#121](https://github.com/BitWise-0x/homebridge-blink-security/issues/121)) ([dfd4597](https://github.com/BitWise-0x/homebridge-blink-security/commit/dfd4597bdf7bf73e8ee3760677afea9395fac720))
+* **push:** survive a push receiver destroyed before it connects ([#122](https://github.com/BitWise-0x/homebridge-blink-security/issues/122)) ([4f706cf](https://github.com/BitWise-0x/homebridge-blink-security/commit/4f706cf12310e602dd882cb27b10d130653a9fc4))
+
 ## [2.1.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.1...v2.1.2) (2026-11-14)
 
 ### Bug Fixes
