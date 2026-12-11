@@ -148,7 +148,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       if (size === 0) {
         const url = this.blinkCamera.thumbnail;
         this.log.warn(
-          `${this.blinkCamera.name} - Snapshot: 0 bytes (${request.width}x${request.height}) — ${url ? `URL: ${url}` : 'no thumbnail URL'}`
+          `${this.blinkCamera.name} - Snapshot: 0 bytes (${request.width}x${request.height}), ${url ? `URL: ${url}` : 'no thumbnail URL'}`
         );
       } else {
         this.log.debug(

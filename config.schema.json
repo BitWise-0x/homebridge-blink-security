@@ -105,7 +105,7 @@
         "type": "integer",
         "minimum": 0,
         "placeholder": "3600",
-        "description": "Minimum interval (seconds) between Blink cloud thumbnail refreshes per camera. Controls how often the plugin asks a camera to capture a new thumbnail — not how often HomeKit displays them. HomeKit's own snapshot polling (~10s while the Home app is foregrounded, ~60s backgrounded) is served from cache between refreshes. Scheduled refreshes only happen while HomeKit is requesting snapshots, for cameras with motion detection enabled, armed or disarmed. Default 3600. Ignored if auto refresh is disabled."
+        "description": "Minimum interval (seconds) between Blink cloud thumbnail refreshes per camera. Controls how often the plugin asks a camera to capture a new thumbnail, not how often HomeKit displays them. HomeKit's own snapshot polling (~10s while the Home app is foregrounded, ~60s backgrounded) is served from cache between refreshes. Scheduled refreshes only happen while HomeKit is requesting snapshots, for cameras with motion detection enabled, armed or disarmed. Default 3600. Ignored if auto refresh is disabled."
       },
       "camera-status-polling-seconds": {
         "title": "Camera Status Polling (seconds)",
@@ -171,10 +171,10 @@
         ]
       },
       "enable-push-notifications": {
-        "title": "Push Notifications (doorbell presses)",
+        "title": "Push Notifications (doorbell presses and motion)",
         "type": "boolean",
         "default": false,
-        "description": "Receive Blink's push notifications so doorbell presses reach HomeKit instantly, including on accounts without a Blink subscription. Needs a one-time sign-in: open the Blink link from the plugin log on a computer without the Blink app, then paste the address of the page you land on into the field below and save. Unofficial: Blink may change this protocol."
+        "description": "Receive Blink's push notifications so doorbell presses and camera motion reach HomeKit within seconds, presses also on accounts without a Blink subscription. For motion as it starts, turn on Early Notification in each camera's motion settings in the Blink app. Needs a one-time sign-in: open the Blink link from the plugin log on a computer without the Blink app, then paste the address of the page you land on into the field below and save. Unofficial: Blink may change this protocol."
       },
       "push-sign-in-callback": {
         "title": "Push sign-in callback",

@@ -136,7 +136,7 @@ export class BlinkClient {
     if (path.includes('{accountID}')) {
       const accountId = this.authClient.session?.accountId;
       if (!accountId) {
-        throw new Error('No authenticated session — accountID required');
+        throw new Error('No authenticated session: accountID required');
       }
       return path.replace('{accountID}', String(accountId));
     }
@@ -309,7 +309,7 @@ export class BlinkClient {
     if (res.status >= 500 && retryCount < 2) {
       const backoffMs = Math.pow(2, retryCount) * 1000;
       this.log.error(
-        `RETRY: ${method} ${resolvedPath} (${res.status} ${res.statusText}) — retrying in ${backoffMs}ms`
+        `RETRY: ${method} ${resolvedPath} (${res.status} ${res.statusText}), retrying in ${backoffMs}ms`
       );
       await sleep(backoffMs);
       return this._request<T>(

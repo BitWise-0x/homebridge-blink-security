@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.2.0-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.4...v2.2.0-beta.1) (2026-12-11)
+
+### NEW! Features
+
+* **push:** drive camera motion sensors from Blink motion pushes ([ba0f3d4](https://github.com/BitWise-0x/homebridge-blink-security/commit/ba0f3d40ca2699a95e2d1e6fffee3feb9ed99975)), closes [#123](https://github.com/BitWise-0x/homebridge-blink-security/issues/123)
+
 ## [2.1.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.3...v2.1.4) (2026-12-11)
 
 ### Bug Fixes

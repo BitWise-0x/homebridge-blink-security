@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { BlinkCamera } from '../index.js';
 import { LOCAL_STORAGE_SOURCE } from '../localStorage.js';
 import type { HomescreenCamera } from '../base.js';
@@ -222,6 +222,155 @@ describe('BlinkCamera.getMotionDetected with local storage events', () => {
       );
       await expect(camera.getMotionDetected()).resolves.toBe(false);
     });
+  });
+});
+
+describe('BlinkCamera.getMotionDetected with motion pushes', () => {
+  function makePushCamera(
+    network: { armed: boolean; armedAt: number; disarmedAt: number },
+    clip?: string
+  ): { camera: BlinkCamera; onMotion: ReturnType<typeof vi.fn> } {
+    const data: HomescreenCamera = {
+      id: 42,
+      network_id: 100,
+      name: 'Front Door',
+      serial: 'TEST0042',
+      fw_version: '1.0.0',
+      type: 'camera',
+      enabled: true,
+      thumbnail: '',
+      status: 'online',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    };
+    const blink = {
+      networks: new Map([[100, network]]),
+      getCameraLastMotion: vi
+        .fn()
+        .mockResolvedValue(
+          clip
+            ? { created_at: clip, device_id: 42, network_id: 100 }
+            : undefined
+        ),
+      getLocalMediaTimestamp: vi.fn().mockReturnValue(0),
+      log: { debug: vi.fn() },
+    } as unknown as Blink;
+    const camera = new BlinkCamera(data, blink);
+    const onMotion = vi.fn();
+    camera.onMotion = onMotion;
+    return { camera, onMotion };
+  }
+
+  const armed = () => ({
+    armed: true,
+    armedAt: Date.now() - 60 * 60 * 1000,
+    disarmedAt: 0,
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('fires for a push before any clip has uploaded', async () => {
+    const { camera, onMotion } = makePushCamera(armed());
+    expect(camera.notifyMotion(Date.now() - 2000)).toBe(true);
+    expect(onMotion).toHaveBeenCalledTimes(1);
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
+  });
+
+  it('keeps firing when an older clip is the newest media', async () => {
+    const { camera } = makePushCamera(
+      armed(),
+      new Date(Date.now() - 10 * 60 * 1000).toISOString()
+    );
+    camera.notifyMotion();
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
+  });
+
+  it('ignores a stale push', () => {
+    const { camera, onMotion } = makePushCamera(armed());
+    expect(camera.notifyMotion(Date.now() - 10 * 60 * 1000)).toBe(false);
+    expect(onMotion).not.toHaveBeenCalled();
+  });
+
+  it('stops firing once the decay window closes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { camera } = makePushCamera(armed());
+    camera.notifyMotion();
+    vi.setSystemTime(Date.now() + 91 * 1000);
+    await expect(camera.getMotionDetected()).resolves.toBe(false);
+  });
+
+  it('does not hold motion on for a push stamped in the future', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { camera } = makePushCamera(armed());
+    camera.notifyMotion(Date.now() + 24 * 60 * 60 * 1000);
+    vi.setSystemTime(Date.now() + 91 * 1000);
+    await expect(camera.getMotionDetected()).resolves.toBe(false);
+  });
+
+  it('does not fire for a delayed push that predates arming', async () => {
+    const { camera } = makePushCamera({
+      armed: true,
+      armedAt: Date.now() - 5 * 1000,
+      disarmedAt: 0,
+    });
+    expect(camera.notifyMotion(Date.now() - 80 * 1000)).toBe(true);
+    await expect(camera.getMotionDetected()).resolves.toBe(false);
+  });
+
+  it('fires for motion before a disarm that the push reports after it', async () => {
+    const now = Date.now();
+    const { camera } = makePushCamera({
+      armed: false,
+      armedAt: now - 60 * 1000,
+      disarmedAt: now - 1000,
+    });
+    camera.notifyMotion(now - 3000);
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
+  });
+
+  it('keeps the newer push when an older one arrives late', async () => {
+    const { camera } = makePushCamera({
+      armed: true,
+      armedAt: Date.now() - 5 * 1000,
+      disarmedAt: 0,
+    });
+    camera.notifyMotion(Date.now() - 1000);
+    camera.notifyMotion(Date.now() - 80 * 1000);
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
+  });
+
+  it('does not fire while disarmed', async () => {
+    const { camera } = makePushCamera({
+      armed: false,
+      armedAt: 0,
+      disarmedAt: 0,
+    });
+    camera.notifyMotion();
+    await expect(camera.getMotionDetected()).resolves.toBe(false);
+  });
+
+  it('does not fire for a push received after the disarm', async () => {
+    const now = Date.now();
+    const { camera } = makePushCamera({
+      armed: false,
+      armedAt: now - 60 * 1000,
+      disarmedAt: now - 10 * 1000,
+    });
+    camera.notifyMotion();
+    await expect(camera.getMotionDetected()).resolves.toBe(false);
+  });
+
+  it('fires for a push received while armed after a quick disarm', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const network = armed();
+    const { camera } = makePushCamera(network);
+    camera.notifyMotion();
+    vi.setSystemTime(Date.now() + 5 * 1000);
+    network.armed = false;
+    network.disarmedAt = Date.now() - 1000;
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
   });
 });
 

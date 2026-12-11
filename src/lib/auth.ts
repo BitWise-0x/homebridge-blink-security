@@ -422,7 +422,7 @@ export class BlinkAuthClient {
 
     if (verifyRes.statusCode === 412) {
       throw new Error(
-        '2FA verification failed — invalid PIN. Check your code and try again.'
+        '2FA verification failed: invalid PIN. Check your code and try again.'
       );
     }
 
@@ -478,7 +478,7 @@ export class BlinkAuthClient {
 
     if (res.statusCode === 412) {
       throw new Error(
-        '2FA verification failed — invalid PIN. Check your code and try again.'
+        '2FA verification failed: invalid PIN. Check your code and try again.'
       );
     }
 
