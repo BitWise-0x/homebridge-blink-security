@@ -1109,13 +1109,13 @@ export class Blink {
           `Failed to set motion ${enabled ? 'enable' : 'disable'} for ${detail}. ` +
             'This owl-family device may need an endpoint variant this plugin ' +
             'does not yet handle. Please report the camera type and this error ' +
-            'at https://github.com/BitWise-0x/homebridge-blink-security/issues — ' +
-            `cause: ${err instanceof Error ? err.message : String(err)}`
+            'at https://github.com/BitWise-0x/homebridge-blink-security/issues. ' +
+            `Cause: ${err instanceof Error ? err.message : String(err)}`
         );
       } else {
         this.log.error(
-          `Failed to set motion ${enabled ? 'enable' : 'disable'} for ${detail} — ` +
-            `cause: ${err instanceof Error ? err.message : String(err)}`
+          `Failed to set motion ${enabled ? 'enable' : 'disable'} for ${detail}. ` +
+            `Cause: ${err instanceof Error ? err.message : String(err)}`
         );
       }
       throw err;
