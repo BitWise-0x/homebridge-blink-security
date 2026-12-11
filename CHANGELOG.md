@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.2.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.0...v2.2.1) (2026-12-11)
+
+### Performance Improvements
+
+* stop loading Homebridge's entry point at plugin startup ([154c19d](https://github.com/BitWise-0x/homebridge-blink-security/commit/154c19dfe50ed2cc85a8e93081896230f7a0c426))
+
 ## [2.2.1-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.0...v2.2.1-beta.1) (2026-12-11)
 
 ### Performance Improvements
