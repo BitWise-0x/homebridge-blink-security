@@ -605,8 +605,12 @@ export class BlinkSecurityPlatform implements DynamicPlatformPlugin {
         this.syncAccessories();
       }
     } catch (err) {
-      this.log.error(String(err));
       this.pollBackoff.increment();
+      this.log.warn(
+        `Blink poll failed, next poll in ${Math.round(this.pollBackoff.delayMs / 1000)}s: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
     } finally {
       // In a finally so the loop re-arms on every path: a throw here would
       // otherwise end polling for good, since nothing else reschedules it.

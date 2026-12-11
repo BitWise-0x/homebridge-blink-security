@@ -53,10 +53,12 @@ type PollInternals = {
 describe('BlinkSecurityPlatform poll loop', () => {
   let platform: BlinkSecurityPlatform;
   let internals: PollInternals;
+  let log: Logger;
 
   beforeEach(() => {
     vi.useFakeTimers();
-    platform = new BlinkSecurityPlatform(makeLogger(), config, makeApi());
+    log = makeLogger();
+    platform = new BlinkSecurityPlatform(log, config, makeApi());
     internals = platform as unknown as PollInternals;
     // Reconcile and characteristic pushes are out of scope here; the loop's
     // own scheduling is what is under test.
@@ -91,5 +93,23 @@ describe('BlinkSecurityPlatform poll loop', () => {
     await internals.poll();
 
     expect(internals.pollTimer).toBeDefined();
+  });
+
+  it('says which poll failed and when it runs again', async () => {
+    internals.blink = {
+      refreshData: () =>
+        Promise.reject(
+          new AggregateError([], 'connect ECONNREFUSED 13.249.96.85:443')
+        ),
+    };
+
+    await internals.poll();
+
+    expect(log.error).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Blink poll failed, next poll in \d+s: connect ECONNREFUSED 13\.249\.96\.85:443$/
+      )
+    );
   });
 });
