@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.1.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.3...v2.1.4) (2026-12-11)
+
+### Bug Fixes
+
+* **logging:** make verbose and debug logging show debug output ([d471430](https://github.com/BitWise-0x/homebridge-blink-security/commit/d471430be6a7553d1a8748455d5f567454a34ec5))
+
 ## [2.1.4-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.1.3...v2.1.4-beta.1) (2026-12-11)
 
 ### Bug Fixes
