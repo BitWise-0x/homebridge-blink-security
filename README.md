@@ -101,9 +101,9 @@ graph TD
     rtsp_proxy -->|"TLS"| rtsp_srv
     immi_proxy & rtsp_proxy -->|"MPEG-TS"| ffmpeg
     ffmpeg -->|"SRTP"| Home
-    classDef default fill:#efb146,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
+    classDef default fill:#fdbe45,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
     classDef quiet fill:#1b221f,stroke:#2e3733,stroke-width:2px,color:#e7ece8
-    linkStyle default stroke:#efb146,stroke-width:2px
+    linkStyle default stroke:#fdbe45,stroke-width:2px
     class Home,ffmpeg,auth,api,immi_srv,rtsp_srv quiet
     style hb fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
     style cloud fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
