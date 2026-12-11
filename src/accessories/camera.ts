@@ -1,13 +1,12 @@
-import {
+import type {
   API,
-  Categories,
-  type CameraController,
+  CameraController,
   CameraControllerOptions,
   Characteristic,
   HAP,
   Logger,
   PlatformAccessory,
-  type Service,
+  Service,
 } from 'homebridge';
 
 import type { BlinkCamera } from '../devices/camera.js';
@@ -54,7 +53,7 @@ export class CameraAccessory {
       this.accessory = new api.platformAccessory(
         `Blink ${camera.name}`,
         uuid,
-        Categories.CAMERA
+        api.hap.Categories.CAMERA
       );
     }
 

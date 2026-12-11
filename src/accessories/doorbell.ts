@@ -1,13 +1,12 @@
-import {
+import type {
   API,
-  Categories,
-  type CameraController,
+  CameraController,
   CameraControllerOptions,
   Characteristic,
   HAP,
   Logger,
   PlatformAccessory,
-  type Service,
+  Service,
 } from 'homebridge';
 
 import type { BlinkDoorbell } from '../devices/doorbell.js';
@@ -55,7 +54,7 @@ export class DoorbellAccessory {
       this.accessory = new api.platformAccessory(
         `Blink ${doorbell.name}`,
         uuid,
-        Categories.VIDEO_DOORBELL
+        api.hap.Categories.VIDEO_DOORBELL
       );
     }
 

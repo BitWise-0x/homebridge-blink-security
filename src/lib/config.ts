@@ -1,6 +1,6 @@
 import { isIPv4 } from 'net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'os';
-import { PlatformConfig } from 'homebridge';
+import type { PlatformConfig } from 'homebridge';
 
 import { addressIsLocal } from './streamAddress.js';
 

@@ -3,7 +3,7 @@ import axios, {
   type AxiosResponse,
   type AxiosRequestConfig,
 } from 'axios';
-import { Logger } from 'homebridge';
+import type { Logger } from 'homebridge';
 
 import { DEFAULT_HEADERS } from './request.js';
 import type { BlinkAuthClient } from './auth.js';

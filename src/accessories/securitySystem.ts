@@ -1,10 +1,9 @@
-import {
+import type {
   API,
-  Categories,
   Characteristic,
   Logger,
   PlatformAccessory,
-  type Service,
+  Service,
 } from 'homebridge';
 
 import type { BlinkNetwork } from '../devices/network.js';
@@ -43,7 +42,7 @@ export class SecuritySystemAccessory {
       this.accessory = new api.platformAccessory(
         `Blink ${network.name}`,
         uuid,
-        Categories.SECURITY_SYSTEM
+        api.hap.Categories.SECURITY_SYSTEM
       );
     }
 

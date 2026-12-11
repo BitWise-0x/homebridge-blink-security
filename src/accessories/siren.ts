@@ -1,9 +1,9 @@
-import {
+import type {
   API,
   Characteristic,
   Logger,
   PlatformAccessory,
-  type Service,
+  Service,
 } from 'homebridge';
 
 import type { BlinkSiren } from '../devices/siren.js';
