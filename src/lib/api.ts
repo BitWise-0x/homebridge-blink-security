@@ -1,4 +1,4 @@
-import { Logger } from 'homebridge';
+import type { Logger } from 'homebridge';
 
 import { BlinkClient, BlinkHttpError } from './client.js';
 import type { BlinkAuthClient } from './auth.js';

@@ -1,4 +1,4 @@
-import { PlatformAccessory } from 'homebridge';
+import type { PlatformAccessory } from 'homebridge';
 
 import type { BlinkDeviceContext } from '../devices/base.js';
 

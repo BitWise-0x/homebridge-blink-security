@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { Logger } from 'homebridge';
+import type { Logger } from 'homebridge';
 import pushReceiverModule from '@eneris/push-receiver';
 import type * as Types from '@eneris/push-receiver/dist/types.js';
 

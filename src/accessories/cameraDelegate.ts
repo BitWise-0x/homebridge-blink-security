@@ -2,21 +2,20 @@ import { spawn, type ChildProcess } from 'child_process';
 import { writeFile, unlink } from 'fs/promises';
 import { networkInterfaces, tmpdir } from 'os';
 import { join } from 'path';
-import {
-  type CameraController,
-  type CameraStreamingDelegate,
-  type HAP,
+import type {
+  CameraController,
+  CameraStreamingDelegate,
+  HAP,
   Logger,
-  type PrepareStreamCallback,
-  type PrepareStreamRequest,
-  type PrepareStreamResponse,
-  type SnapshotRequest,
-  type SnapshotRequestCallback,
-  type StreamingRequest,
-  type StreamRequestCallback,
-  StreamRequestTypes,
-  type AudioInfo,
-  type VideoInfo,
+  PrepareStreamCallback,
+  PrepareStreamRequest,
+  PrepareStreamResponse,
+  SnapshotRequest,
+  SnapshotRequestCallback,
+  StreamingRequest,
+  StreamRequestCallback,
+  AudioInfo,
+  VideoInfo,
 } from 'homebridge';
 
 import { getDefaultIpAddress, reservePorts } from '@homebridge/camera-utils';
@@ -343,9 +342,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   ): Promise<void> {
     this.log.debug(`${this.blinkCamera.name} - handleStreamRequest()`);
 
-    if (request.type === StreamRequestTypes.START) {
+    if (request.type === this.hap.StreamRequestTypes.START) {
       await this.startStream(request.sessionID, request.video, request.audio);
-    } else if (request.type === StreamRequestTypes.RECONFIGURE) {
+    } else if (request.type === this.hap.StreamRequestTypes.RECONFIGURE) {
       const v = request.video;
       if (!this.hideRoutineLogs) {
         this.log.info(
@@ -355,7 +354,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       }
       // Acknowledge reconfigure — we can't change the Blink stream parameters
       // mid-stream, but acknowledging prevents HomeKit from killing the stream.
-    } else if (request.type === StreamRequestTypes.STOP) {
+    } else if (request.type === this.hap.StreamRequestTypes.STOP) {
       await this.stopStream(request.sessionID);
     }
     callback();

@@ -51,6 +51,20 @@ export default [
       'no-console': ['warn'],
       'no-non-null-assertion': ['off'],
       'comma-spacing': ['error'],
+      // A value import loads Homebridge's whole entry point in every bridge
+      // process; runtime values come from api.hap instead.
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'homebridge',
+              allowTypeImports: true,
+              message: 'Import types only; take runtime values from api.hap.',
+            },
+          ],
+        },
+      ],
 
       'no-multi-spaces': [
         'warn',
