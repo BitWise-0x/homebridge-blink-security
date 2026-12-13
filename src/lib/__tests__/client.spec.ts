@@ -22,14 +22,18 @@ vi.mock('../request.js', () => ({
   DEFAULT_HEADERS: { 'Content-Type': 'application/json' },
 }));
 
-vi.mock('../utils.js', () => ({
+vi.mock('../utils.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../utils.js')>()),
   sleep: vi.fn(() => Promise.resolve()),
 }));
 
 import {
   BlinkClient,
   BlinkHttpError,
+  blinkReason,
+  describeError,
   BlinkRateLimitError,
+  CACHE_MAX_AGE_MS,
   RATE_LIMIT_PAUSE_MS,
   rateLimitPauseMs,
 } from '../client.js';
@@ -149,6 +153,57 @@ describe('BlinkClient', () => {
       expect(mockRequest).toHaveBeenCalledTimes(2);
 
       Date.now = originalNow;
+    });
+
+    it('prunes entries older than the longest TTL', async () => {
+      const cache = (client as unknown as { cache: Map<string, unknown> })
+        .cache;
+      const originalNow = Date.now;
+      const start = originalNow();
+      try {
+        for (let minute = 0; minute < 120; minute++) {
+          Date.now = vi.fn(() => start + minute * 60_000);
+          mockRequest.mockResolvedValueOnce({
+            status: 200,
+            statusText: 'OK',
+            data: { minute },
+          });
+          await client.get(`/media?start_time=${minute}`, 15);
+        }
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(cache.size).toBe(CACHE_MAX_AGE_MS / 60_000 + 1);
+      expect(cache.has('GET:/media?start_time=119')).toBe(true);
+      expect(cache.has('GET:/media?start_time=0')).toBe(false);
+    });
+
+    it('keeps an entry for as long as its caller caches it', async () => {
+      const cache = (client as unknown as { cache: Map<string, unknown> })
+        .cache;
+      const originalNow = Date.now;
+      const start = originalNow();
+      try {
+        Date.now = vi.fn(() => start);
+        mockRequest.mockResolvedValueOnce({
+          status: 200,
+          statusText: 'OK',
+          data: { slow: true },
+        });
+        await client.get('/slow', 7200);
+        Date.now = vi.fn(() => start + 90 * 60_000);
+        mockRequest.mockResolvedValueOnce({
+          status: 200,
+          statusText: 'OK',
+          data: { other: true },
+        });
+        await client.get('/other', 15);
+        expect(await client.get('/slow', 7200)).toEqual({ slow: true });
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(cache.has('GET:/slow')).toBe(true);
+      expect(mockRequest).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -381,6 +436,23 @@ describe('BlinkClient', () => {
 
       await expect(client.get('/test', 0)).rejects.toThrow('409');
     });
+
+    it("carries Blink's reason in the error", async () => {
+      mockRequest.mockResolvedValueOnce({
+        status: 409,
+        statusText: 'Conflict',
+        data: { message: 'Mini is offline', code: 1929 },
+      });
+
+      const err = await client.get('/test', 0).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BlinkHttpError);
+      // The message keeps its shape, since callers match on it.
+      expect((err as BlinkHttpError).message).toBe('GET /test (409)');
+      expect((err as BlinkHttpError).reason).toBe('Mini is offline, code 1929');
+      expect(describeError(err)).toBe(
+        'GET /test (409): Mini is offline, code 1929'
+      );
+    });
   });
 
   describe('error statuses', () => {
@@ -482,5 +554,50 @@ describe('BlinkClient', () => {
       await Promise.all([client.get('/a', 15), client.get('/b', 15)]);
       expect(mockRequest).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('blinkReason', () => {
+  it('joins the message and code', () => {
+    expect(blinkReason({ message: 'Mini is offline', code: 1929 })).toBe(
+      'Mini is offline, code 1929'
+    );
+  });
+
+  it('keeps the reason on one short line', () => {
+    const reason = blinkReason({ message: `a\r\nb\u0007${'x'.repeat(500)}` });
+    expect(reason).not.toMatch(/\p{Cc}/u);
+    expect(reason.startsWith('a b ')).toBe(true);
+    expect(reason.length).toBe(200);
+  });
+
+  it('answers nothing for a body without a reason', () => {
+    expect(blinkReason(undefined)).toBe('');
+    expect(blinkReason('text')).toBe('');
+    expect(blinkReason({ message: 5, code: 'x' })).toBe('');
+    expect(blinkReason({ code: Number.NaN })).toBe('');
+  });
+});
+
+describe('BlinkClient error reasons', () => {
+  it("logs Blink's reason with an error status", async () => {
+    const log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    } as unknown as Logger;
+    const client = new BlinkClient(makeAuthClient(), log);
+    mockRequest.mockResolvedValueOnce({
+      status: 400,
+      statusText: 'Bad Request',
+      data: { message: 'Camera busy: invalid state' },
+    });
+
+    const err = await client.get('/x', 0).catch((e: unknown) => e);
+    expect((err as BlinkHttpError).message).toBe('GET /x (400)');
+    expect(log.error).toHaveBeenCalledWith(
+      'GET /x (400 Bad Request): Camera busy: invalid state'
+    );
   });
 });

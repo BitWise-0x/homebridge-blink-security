@@ -112,7 +112,7 @@ export class BlinkDoorbell extends BlinkCamera {
       this.cameraID,
       timeout
     );
-    return data?.server;
+    return this.liveViewServer(data);
   }
 
   async refreshThumbnail(force = false): Promise<void> {

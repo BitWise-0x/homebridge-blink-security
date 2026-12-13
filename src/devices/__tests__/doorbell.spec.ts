@@ -166,3 +166,38 @@ describe('BlinkDoorbell.checkForPress source filtering', () => {
     expect(onPress).toHaveBeenCalledOnce();
   });
 });
+
+describe('BlinkDoorbell.getLiveViewURL', () => {
+  it("logs Blink's reason when it answers without a stream", async () => {
+    const log = { debug: vi.fn(), warn: vi.fn() };
+    const blink = {
+      getDoorbellLiveView: vi
+        .fn()
+        .mockResolvedValue({ message: 'Doorbell is offline', code: 7 }),
+      log,
+    } as unknown as Blink;
+    const doorbell = new BlinkDoorbell(
+      {
+        id: 9,
+        network_id: 100,
+        name: 'Front',
+        serial: 'TEST0009',
+        fw_version: '1.0.0',
+        type: 'lotus',
+        enabled: true,
+        thumbnail: '',
+        status: 'online',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      blink
+    );
+
+    await expect(doorbell.getLiveViewURL()).resolves.toBeUndefined();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'LiveView refused by Blink: Doorbell is offline, code 7'
+      )
+    );
+  });
+});

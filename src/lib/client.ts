@@ -7,12 +7,18 @@ import type { Logger } from 'homebridge';
 
 import { DEFAULT_HEADERS } from './request.js';
 import type { BlinkAuthClient } from './auth.js';
-import { sleep } from './utils.js';
+import { logSafe, sleep } from './utils.js';
 
 interface CacheEntry {
   data: unknown;
   timestamp: number;
 }
+
+// How long a cached response is kept, at least. Entries older than the
+// longest maxTTL requested so far can never be served, and keys that embed a
+// time (the media list's start_time) are never asked for again, so they are
+// pruned.
+export const CACHE_MAX_AGE_MS = 3600 * 1000;
 
 // A cached token returns immediately, so anything above this means a refresh
 // was actually awaited.
@@ -68,11 +74,42 @@ export function rateLimitPauseMs(
   return backoff;
 }
 
-/** A response Blink answered with an error status, after any retries. */
+// Blink's own reason for an answer, e.g. "Mini is offline, code 1929", as
+// one short log-safe line; '' when the body carries none.
+export function blinkReason(data: unknown): string {
+  if (typeof data !== 'object' || data === null) {
+    return '';
+  }
+  const { message, code } = data as { message?: unknown; code?: unknown };
+  const parts: string[] = [];
+  const text = typeof message === 'string' ? logSafe(message, 200) : '';
+  if (text) {
+    parts.push(text);
+  }
+  if (typeof code === 'number' && Number.isFinite(code)) {
+    parts.push(`code ${code}`);
+  }
+  return parts.join(', ');
+}
+
+/** An error's message, with Blink's reason when it gave one. */
+export function describeError(err: unknown): string {
+  if (err instanceof BlinkHttpError && err.reason) {
+    return `${err.message}: ${err.reason}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * A response Blink answered with an error status, after any retries. The
+ * message stays `METHOD path (status)`, which callers match on; Blink's own
+ * text is kept apart in `reason`.
+ */
 export class BlinkHttpError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly reason = ''
   ) {
     super(message);
     this.name = 'BlinkHttpError';
@@ -84,6 +121,7 @@ export class BlinkClient {
   private readonly log: Logger;
   private readonly client: AxiosInstance;
   private readonly cache = new Map<string, CacheEntry>();
+  private cacheMaxAgeMs = CACHE_MAX_AGE_MS;
   private readonly inflight = new Map<string, Promise<unknown>>();
   private pausedUntil = 0;
   private rateLimitStrikes = 0;
@@ -125,7 +163,7 @@ export class BlinkClient {
     return this.authClient.session?.accountId;
   }
 
-  private get baseURL(): string {
+  get baseURL(): string {
     return (
       this.authClient.session?.regionHost ??
       'https://rest-prod.immedia-semi.com'
@@ -153,6 +191,7 @@ export class BlinkClient {
     maxTTL = 1,
     expectedStatuses: readonly number[] = []
   ): Promise<T> {
+    this.cacheMaxAgeMs = Math.max(this.cacheMaxAgeMs, maxTTL * 1000);
     if (maxTTL <= 0) {
       return this._request<T>(
         'GET',
@@ -338,11 +377,15 @@ export class BlinkClient {
       if (!/busy/i.test(res.data?.message ?? '')) {
         throw new BlinkHttpError(
           `${method} ${resolvedPath} (${res.status})`,
-          res.status
+          res.status,
+          blinkReason(res.data)
         );
       }
     } else if (res.status >= 400) {
-      const line = `${method} ${resolvedPath} (${res.status} ${res.statusText})`;
+      const reason = blinkReason(res.data);
+      const line =
+        `${method} ${resolvedPath} (${res.status} ${res.statusText})` +
+        (reason ? `: ${reason}` : '');
       if (expectedStatuses.includes(res.status)) {
         this.log.debug(line);
       } else {
@@ -350,12 +393,19 @@ export class BlinkClient {
       }
       throw new BlinkHttpError(
         `${method} ${resolvedPath} (${res.status})`,
-        res.status
+        res.status,
+        reason
       );
     }
 
     if (method === 'GET' && res.status === 200) {
-      this.cache.set(cacheKey, { data: res.data, timestamp: Date.now() });
+      const now = Date.now();
+      for (const [key, entry] of this.cache) {
+        if (now - entry.timestamp > this.cacheMaxAgeMs) {
+          this.cache.delete(key);
+        }
+      }
+      this.cache.set(cacheKey, { data: res.data, timestamp: now });
     }
 
     if (method !== 'GET') {

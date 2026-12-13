@@ -59,3 +59,20 @@ export class ExponentialBackoff {
     return this._attempt;
   }
 }
+
+// Text from Blink made safe for one log line. Control, format and line
+// separator characters become spaces, and the result is capped at `max`
+// characters without splitting a surrogate pair.
+export function logSafe(text: string, max = 80): string {
+  return Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '))
+    .slice(0, max)
+    .join('')
+    .trim();
+}
+
+// A stream URL reduced to scheme and host, since its path and query carry
+// the camera serial and the relay session.
+export function streamHost(url: string): string {
+  const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(url);
+  return match ? `${match[1]}://${logSafe(match[2])}` : 'unparseable URL';
+}
