@@ -269,8 +269,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       : undefined;
     // The accessory may have been torn down while the stream was requested;
     // nothing would ever stop a proxy stored now.
-    if (proxy && this.destroyed) {
-      await proxy.proxyServer?.stop().catch(() => undefined);
+    if (this.destroyed) {
+      await proxy?.proxyServer?.stop().catch(() => undefined);
       callback(undefined, response);
       return;
     }
@@ -1006,7 +1006,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         443,
         this.log
       );
-      await proxyServer.start();
+      // start() can fail after the TLS socket is open.
+      await proxyServer.start().catch(async (err: unknown) => {
+        await proxyServer.stop().catch(() => undefined);
+        throw err;
+      });
       return { protocol, host, path, listenPort, proxyServer, isRtsp: true };
     }
     const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(liveViewURL)?.[1] ?? 'unknown';

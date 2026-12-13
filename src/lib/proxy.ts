@@ -87,6 +87,16 @@ export class RtspToH264Proxy {
     this._log?.debug(
       `RTSP TLS connected to ${this._targetHost}:${this._tlsPort}`
     );
+    // Registered before the first write, since a reset during negotiation
+    // would otherwise be an uncaught error.
+    tlsSocket.on('error', err => {
+      this._log?.debug(`RTSP TLS error: ${err.message}`);
+      try {
+        this._tcpSocket?.end();
+      } catch {
+        // ignore
+      }
+    });
 
     // Shared accumulation buffer + notify callback for the entire connection.
     // A single persistent 'data' handler appends to this buffer. During
@@ -269,15 +279,6 @@ export class RtspToH264Proxy {
       });
     });
 
-    tlsSocket.on('error', err => {
-      this._log?.debug(`RTSP TLS error: ${err.message}`);
-      try {
-        this._tcpSocket?.end();
-      } catch {
-        // ignore
-      }
-    });
-
     tlsSocket.on('close', () => {
       this._log?.debug('RTSP TLS closed');
       try {
@@ -407,7 +408,8 @@ export class RtspToH264Proxy {
     }
     if (this._tlsSocket) {
       try {
-        this._tlsSocket.end();
+        // end() only half-closes, which a hung peer never answers.
+        this._tlsSocket.destroy();
       } catch {
         // ignore
       }
@@ -797,7 +799,7 @@ export class ImmiTunnel {
     }
     if (this._tlsSocket) {
       try {
-        this._tlsSocket.end();
+        this._tlsSocket.destroy();
       } catch {
         // ignore
       }

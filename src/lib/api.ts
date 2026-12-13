@@ -42,6 +42,9 @@ export class BlinkApi {
   private readonly _lockCache = new Map<string, Promise<unknown>>();
   // Hosts of dropped media URLs, so each is logged once.
   private readonly droppedMediaHosts = new Set<string>();
+  // The client caches only 200s, so a refused media list is kept here to
+  // honour maxTTL instead of re-requesting it for every camera.
+  private mediaRefusal?: { error: BlinkHttpError; at: number };
 
   constructor(
     authClient: BlinkAuthClient,
@@ -423,11 +426,29 @@ export class BlinkApi {
     )
       .toISOString()
       .replace(/\.\d{3}Z$/, '+0000');
-    const res = await this.client.get<MediaChangeResponse>(
-      `/api/v4/accounts/{accountID}/media?start_time=${encodeURIComponent(startTime)}`,
-      maxTTL,
-      MEDIA_REFUSED_STATUSES
-    );
+    if (
+      this.mediaRefusal &&
+      Date.now() - this.mediaRefusal.at < maxTTL * 1000
+    ) {
+      throw this.mediaRefusal.error;
+    }
+    let res: MediaChangeResponse;
+    try {
+      res = await this.client.get<MediaChangeResponse>(
+        `/api/v4/accounts/{accountID}/media?start_time=${encodeURIComponent(startTime)}`,
+        maxTTL,
+        MEDIA_REFUSED_STATUSES
+      );
+    } catch (err) {
+      if (
+        err instanceof BlinkHttpError &&
+        MEDIA_REFUSED_STATUSES.includes(err.status)
+      ) {
+        this.mediaRefusal = { error: err, at: Date.now() };
+      }
+      throw err;
+    }
+    this.mediaRefusal = undefined;
     const apiHost = URL.canParse(this.client.baseURL)
       ? new URL(this.client.baseURL).host
       : '';

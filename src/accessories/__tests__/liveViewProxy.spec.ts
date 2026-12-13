@@ -190,10 +190,78 @@ describe('BlinkCameraDelegate stream retry ownership', () => {
     await expect(
       internals.openLiveViewProxy('rtsps://relay.example:443/stream')
     ).resolves.toBeUndefined();
+    expect(proxies.stopped).toBe(1);
     expect(log.warn).toHaveBeenCalledWith(
       expect.stringContaining(
         'could not open rtsps://relay.example:443: connect ECONNREFUSED'
       )
     );
+  });
+});
+
+describe('BlinkCameraDelegate prepareStream teardown', () => {
+  beforeEach(() => {
+    proxies.started = [];
+    proxies.stopped = 0;
+    proxies.onStart = undefined;
+  });
+
+  function prepare(liveViewURL: string | undefined) {
+    const getThumbnail = vi.fn().mockResolvedValue(Buffer.from('jpeg'));
+    const camera = {
+      name: 'Closet',
+      getThumbnail,
+      getLiveViewURL: vi.fn(async () => {
+        internals.destroyed = true;
+        return liveViewURL;
+      }),
+    } as unknown as BlinkCamera;
+    const log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    } as unknown as Logger;
+    const hap = {
+      CameraController: { generateSynchronisationSource: () => 1 },
+    } as unknown as HAP;
+    const delegate = new BlinkCameraDelegate(
+      camera,
+      log,
+      hap,
+      true,
+      false,
+      true
+    );
+    const internals = delegate as unknown as Internals;
+    const key = Buffer.alloc(16);
+    const request = {
+      sessionID: 's1',
+      addressVersion: 'ipv6',
+      targetAddress: '::1',
+      video: { port: 1, srtpCryptoSuite: 0, srtp_key: key, srtp_salt: key },
+      audio: { port: 2, srtpCryptoSuite: 0, srtp_key: key, srtp_salt: key },
+    };
+    const callback = vi.fn();
+    const run = () =>
+      delegate.prepareStream(request as never, callback as never);
+    return { internals, getThumbnail, callback, run };
+  }
+
+  it('stops a proxy that opened after the accessory was torn down', async () => {
+    const { internals, callback, run } = prepare(
+      'rtsps://relay.example:443/stream'
+    );
+    await run();
+    expect(proxies.stopped).toBe(1);
+    expect(internals.proxySessions.get('s1')).toEqual({ path: undefined });
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
+  it('writes no snapshot fallback after the accessory was torn down', async () => {
+    const { getThumbnail, callback, run } = prepare(undefined);
+    await run();
+    expect(getThumbnail).not.toHaveBeenCalled();
+    expect(callback).toHaveBeenCalledOnce();
   });
 });

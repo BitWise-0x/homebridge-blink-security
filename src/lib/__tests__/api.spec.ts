@@ -285,6 +285,36 @@ describe('BlinkApi', () => {
   describe('getMediaChange', () => {
     const host = 'https://rest-prod.immedia-semi.com';
 
+    it('reuses a refused media list for maxTTL', async () => {
+      vi.useFakeTimers();
+      try {
+        const mockGet = api.client.get as ReturnType<typeof vi.fn>;
+        mockGet.mockRejectedValue(new BlinkHttpError('refused', 403));
+
+        await expect(api.getMediaChange(15)).rejects.toThrow('refused');
+        await expect(api.getMediaChange(15)).rejects.toThrow('refused');
+        expect(mockGet).toHaveBeenCalledOnce();
+
+        vi.advanceTimersByTime(15_000);
+        mockGet.mockResolvedValue({ media: [] });
+        await expect(api.getMediaChange(15)).resolves.toMatchObject({
+          media: [],
+        });
+        expect(mockGet).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('re-requests a media list that failed for another reason', async () => {
+      const mockGet = api.client.get as ReturnType<typeof vi.fn>;
+      mockGet.mockRejectedValue(new BlinkHttpError('down', 503));
+
+      await expect(api.getMediaChange(15)).rejects.toThrow('down');
+      await expect(api.getMediaChange(15)).rejects.toThrow('down');
+      expect(mockGet).toHaveBeenCalledTimes(2);
+    });
+
     function entry(fields: Record<string, unknown>) {
       return {
         id: 1,
