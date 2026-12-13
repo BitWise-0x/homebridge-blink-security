@@ -13,6 +13,10 @@ assignees: BitWise-0x
 
 <!-- How should HomeKit be able to control this camera? Ex. live view, motion detection, arm/disarm -->
 
+# Debug log
+
+<!-- Set "logging" to "verbose" in the plugin settings and restart the Blink child bridge. Paste the startup lines that begin with "Blink device" or "Blink accessories", then try live view in the Home app and paste the lines that mention "LiveView". Remove anything you consider private. -->
+
 # Network logs
 
 <!-- We need to understand the data sent and received by the Blink app to control this camera. -->

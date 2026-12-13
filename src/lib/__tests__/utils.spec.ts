@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { sleep, fahrenheitToCelsius, ExponentialBackoff } from '../utils.js';
+import {
+  sleep,
+  fahrenheitToCelsius,
+  ExponentialBackoff,
+  logSafe,
+  streamHost,
+} from '../utils.js';
 
 describe('sleep', () => {
   beforeEach(() => {
@@ -112,5 +118,29 @@ describe('ExponentialBackoff', () => {
     b.increment();
     const after = Date.now();
     expect(after - before).toBeLessThan(50);
+  });
+});
+
+describe('logSafe', () => {
+  it('turns control, format and line separators into spaces', () => {
+    expect(logSafe('a\r\nb\u2028c\u202ed\u0007e')).toBe('a b c d e');
+  });
+
+  it('caps the length without splitting a surrogate pair', () => {
+    const capped = logSafe(`${'x'.repeat(199)}\u{1F600}tail`, 200);
+    expect(Array.from(capped)).toHaveLength(200);
+    expect(capped.endsWith('\u{1F600}')).toBe(true);
+  });
+});
+
+describe('streamHost', () => {
+  it('keeps scheme and host only', () => {
+    expect(
+      streamHost('immis://relay.example:443/CONN__IMDS_SERIAL?client_id=7')
+    ).toBe('immis://relay.example:443');
+  });
+
+  it('names an unparseable URL without echoing it', () => {
+    expect(streamHost('not a url SERIAL')).toBe('unparseable URL');
   });
 });

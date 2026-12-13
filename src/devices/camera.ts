@@ -1,7 +1,9 @@
 import { BlinkDevice, type HomescreenCamera } from './base.js';
 import type { BlinkNetwork } from './network.js';
 import { type Blink, ARMED_DELAY, MOTION_TRIGGER_DECAY } from './index.js';
-import { fahrenheitToCelsius } from '../lib/utils.js';
+import { fahrenheitToCelsius, streamHost } from '../lib/utils.js';
+import type { LiveViewResponse } from '../lib/api.js';
+import { blinkReason } from '../lib/client.js';
 
 // Owl-family device codenames we have seen in the field (owl=Mini,
 // hawk=Mini 2, superior=Wired Floodlight, chickadee=Mini 2K+). This list is
@@ -394,9 +396,24 @@ export class BlinkCamera extends BlinkDevice {
       this.cameraID,
       timeout
     );
+    return this.liveViewServer(data);
+  }
+
+  /** The stream address of a liveview answer, logging why when there is none. */
+  protected liveViewServer(
+    data: LiveViewResponse | undefined
+  ): string | undefined {
     this.blink.log.debug(
-      `${this.name} - LiveView response: server=${data?.server ?? 'none'}, id=${data?.id ?? data?.command_id ?? 'none'}`
+      `${this.name} - LiveView response: server=${data?.server ? streamHost(data.server) : 'none'}, id=${data?.id ?? data?.command_id ?? 'none'}`
     );
+    if (!data?.server) {
+      const reason = blinkReason(data);
+      if (reason) {
+        this.blink.log.warn(
+          `${this.name} - LiveView refused by Blink: ${reason}`
+        );
+      }
+    }
     return data?.server;
   }
 }

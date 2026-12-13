@@ -215,7 +215,7 @@ export class RtspToH264Proxy {
 
     // Extract track URL from SDP for SETUP
     const trackUrl = extractTrackUrl(sdpBody, uri);
-    this._log?.debug(`RTSP SETUP track: ${trackUrl}`);
+    this._log?.debug('RTSP SETUP track resolved');
 
     // SETUP — request interleaved TCP transport
     sendRequest('SETUP', trackUrl, 3, {
@@ -673,7 +673,7 @@ export class ImmiTunnel {
     );
     tlsSocket.write(connHeader);
     this._log?.debug(
-      `IMMI auth sent: clientId=${this._clientId}, connId=${this._connectionId}, serial=${this._serial} (${connHeader.length} bytes)`
+      `IMMI auth sent: clientId=${this._clientId} (${connHeader.length} bytes)`
     );
 
     // Step 3: Start latency stats every 1s and keep-alive every 10s

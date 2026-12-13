@@ -51,8 +51,9 @@ The most comprehensive <a href="https://homebridge.io">Homebridge</a> plugin for
 > only. The plugin routes each device by how the Blink account reports it,
 > not by its model string, so hardware released after this table (for
 > example the 2K+ outdoor cameras and doorbells) is supported without a
-> plugin update. If a device does not appear in HomeKit at all, open an
-> issue with your startup log.
+> plugin update. The Blink Mini Pan-Tilt 2K+ (`dunlin`) appears in HomeKit,
+> but Blink refuses its live view. If a device is missing or does not
+> stream, open a camera request with a debug log.
 
 ---
 

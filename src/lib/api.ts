@@ -1,6 +1,6 @@
 import type { Logger } from 'homebridge';
 
-import { BlinkClient, BlinkHttpError } from './client.js';
+import { BlinkClient, BlinkHttpError, describeError } from './client.js';
 import type { BlinkAuthClient } from './auth.js';
 import { DEFAULT_OPTIONS, type BlinkOptions } from './config.js';
 import { routineInfo } from './logInfo.js';
@@ -548,7 +548,7 @@ export class BlinkApi {
         if (/busy/i.test(msg)) {
           return { message: msg } as CommandResponse;
         }
-        this.log.warn(`Command failed: ${msg}`);
+        this.log.warn(`Command failed: ${describeError(err)}`);
         throw err;
       }
     };

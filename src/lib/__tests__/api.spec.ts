@@ -50,6 +50,7 @@ vi.mock('../utils.js', () => {
   return {
     sleep: vi.fn(() => Promise.resolve()),
     ExponentialBackoff: MockExponentialBackoff,
+    logSafe: (text: string) => text,
   };
 });
 
@@ -148,6 +149,16 @@ describe('BlinkApi', () => {
       const result = await api.command(100, fn, 60);
       expect(fn).toHaveBeenCalledTimes(2);
       expect(result).toEqual({ complete: true, status_msg: 'done' });
+    });
+
+    it('does not retry a refusal whose reason mentions busy', async () => {
+      const fn = vi.fn(async () => {
+        throw new BlinkHttpError('POST /x (400)', 400, 'Camera busy');
+      });
+
+      const result = await api.command(100, fn, 60);
+      expect(result).toBeUndefined();
+      expect(fn).toHaveBeenCalledOnce();
     });
 
     it('propagates non-busy errors', async () => {

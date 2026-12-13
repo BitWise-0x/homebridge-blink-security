@@ -26,7 +26,7 @@ import {
   NON_MOTION_SOURCES,
   type LocalStoragePollState,
 } from './localStorage.js';
-import { ExponentialBackoff } from '../lib/utils.js';
+import { ExponentialBackoff, logSafe } from '../lib/utils.js';
 import { BlinkHttpError } from '../lib/client.js';
 import {
   BlinkPushListener,
@@ -57,6 +57,15 @@ export const DOORBELL_DEVICE_TYPE = 'lotus';
 // asked again. A refusal says nothing about how long it holds, so it is
 // neither re-asked on every poll nor trusted for good.
 export const DOORBELL_REFUSAL_TTL = 60 * 60;
+
+// Device types seen in the field per homescreen group. Diagnostic only, like
+// KNOWN_OWL_CODENAMES: routing follows the group, never the type.
+const KNOWN_DEVICE_TYPES: Record<string, readonly string[]> = {
+  cameras: ['default', 'white', 'xt', 'xt2', 'catalina'],
+  owls: KNOWN_OWL_CODENAMES,
+  doorbells: [DOORBELL_DEVICE_TYPE],
+  doorbell_buttons: [DOORBELL_DEVICE_TYPE],
+};
 
 // Local-storage manifest polling is heavier than the cloud media check
 // (command POST + completion polling + manifest GET), so it runs on its own
@@ -109,6 +118,9 @@ export class Blink {
   // Homescreen collections already reported as unrecognized, so the warning
   // fires once per group rather than on every poll.
   private readonly unknownDeviceGroups = new Set<string>();
+  // Devices and group:type pairs already described in the log.
+  private readonly inventoriedDevices = new Set<string>();
+  private readonly reportedDeviceTypes = new Set<string>();
   // Doorbells the homescreen has actually listed. Doorbells found through the
   // media fallback are absent from it by nature, so their absence must never
   // be read as a removal.
@@ -302,6 +314,71 @@ export class Blink {
 
   protected createSiren(data: HomescreenSiren): BlinkSiren {
     return new BlinkSiren(data, this);
+  }
+
+  /**
+   * Describe each device the first time it appears: its homescreen group,
+   * type and field names (never values), plus the accessory groups attached
+   * to the account. A type new to a group is reported once at info level.
+   * This is what a support issue for a new model needs.
+   */
+  private noteDeviceInventory(homescreen: unknown): void {
+    const groups = (homescreen ?? {}) as Record<string, unknown>;
+    for (const group of Object.keys(KNOWN_DEVICE_TYPES)) {
+      const entries = groups[group];
+      if (!Array.isArray(entries)) {
+        continue;
+      }
+      for (const entry of entries) {
+        if (typeof entry !== 'object' || entry === null) {
+          continue;
+        }
+        const device = entry as Record<string, unknown>;
+        const type =
+          typeof device.type === 'string' ? logSafe(device.type) : '';
+        const key = `${group}:${String(device.id)}`;
+        if (!this.inventoriedDevices.has(key)) {
+          this.inventoriedDevices.add(key);
+          this.log.debug(
+            `Blink device ${String(device.id)} in "${group}": ` +
+              `type=${type || 'none'}, fields=${logSafe(Object.keys(device).sort().join(','), 400)}`
+          );
+        }
+        const typeKey = `${group}:${type}`;
+        if (
+          type &&
+          !KNOWN_DEVICE_TYPES[group].includes(type) &&
+          !this.reportedDeviceTypes.has(typeKey)
+        ) {
+          this.reportedDeviceTypes.add(typeKey);
+          const name =
+            typeof device.name === 'string' ? logSafe(device.name) : '';
+          this.log.info(
+            `Blink device ${String(device.id)} "${name}" reports type ` +
+              `"${type}" in the "${group}" group, which is not in this ` +
+              "plugin's list of known types. Please report it with a debug " +
+              'log: https://github.com/BitWise-0x/homebridge-blink-security/issues'
+          );
+        }
+      }
+    }
+
+    const accessories = groups.accessories;
+    if (
+      typeof accessories === 'object' &&
+      accessories !== null &&
+      !Array.isArray(accessories)
+    ) {
+      const summary = Object.entries(accessories)
+        .filter(([, v]) => Array.isArray(v) && v.length > 0)
+        .map(([k, v]) => `${logSafe(k)}=${(v as unknown[]).length}`)
+        .sort()
+        .join(', ');
+      if (summary && !this.inventoriedDevices.has(`accessories:${summary}`)) {
+        this.inventoriedDevices.add(`accessories:${summary}`);
+        this.log.debug(`Blink accessories: ${summary}`);
+      }
+    }
   }
 
   /**
@@ -712,6 +789,7 @@ export class Blink {
     const homescreen = await this.api.getAccountHomescreen(ttl);
 
     this.warnUnknownHomescreenDevices(homescreen);
+    this.noteDeviceInventory(homescreen);
 
     const owls = homescreen.owls ?? [];
     const owlIds = new Set(owls.map(o => o.id));
@@ -812,28 +890,6 @@ export class Blink {
         allDoorbells.map(d => [d.id, this.createDoorbell(d, owlIds.has(d.id))])
       );
       this.sirens = new Map(allSirens.map(s => [s.id, this.createSiren(s)]));
-
-      for (const camera of this.cameras.values()) {
-        this.log.debug(
-          `Camera ${camera.cameraID} "${camera.data.name}" type=${camera.model}, isCameraMini=${camera.isCameraMini}`
-        );
-        // Owl-array members are already routed through the owl endpoints via
-        // `isOwlDevice`, so motion works regardless of codename. Surfacing an
-        // unrecognized one is purely so it can be documented — this is how we
-        // learned about #40 "superior" and #51 "chickadee". Nothing is broken.
-        if (
-          owlIds.has(camera.cameraID) &&
-          !KNOWN_OWL_CODENAMES.includes(camera.model ?? '')
-        ) {
-          this.log.info(
-            `Camera ${camera.cameraID} "${camera.data.name}" reports a new ` +
-              `owl-family type "${camera.model}". Motion control is handled ` +
-              'automatically, but please report this type so it can be ' +
-              'documented: ' +
-              'https://github.com/BitWise-0x/homebridge-blink-security/issues'
-          );
-        }
-      }
     }
 
     // Local-storage motion fallback (before press checks so fresh local

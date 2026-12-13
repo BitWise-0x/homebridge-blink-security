@@ -468,3 +468,48 @@ describe('BlinkCamera.getThumbnail', () => {
     await expect(camera.getThumbnail()).resolves.toBeUndefined();
   });
 });
+
+describe('BlinkCamera.getLiveViewURL', () => {
+  function makeLiveCamera(response: unknown) {
+    const log = { debug: vi.fn(), warn: vi.fn() };
+    const blink = {
+      getCameraLiveView: vi.fn().mockResolvedValue(response),
+      log,
+    } as unknown as Blink;
+    const camera = new BlinkCamera(
+      {
+        id: 42,
+        network_id: 100,
+        name: 'Pan-Tilt',
+        serial: 'TEST0042',
+        fw_version: '1.0.0',
+        type: 'dunlin',
+        enabled: true,
+        thumbnail: '',
+        status: 'online',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      blink,
+      true
+    );
+    return { camera, log };
+  }
+
+  it('returns the stream address', async () => {
+    const { camera, log } = makeLiveCamera({ server: 'immis://h/x' });
+    await expect(camera.getLiveViewURL()).resolves.toBe('immis://h/x');
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("logs Blink's reason when it answers without a stream", async () => {
+    const { camera, log } = makeLiveCamera({
+      message: 'Mini is offline',
+      code: 1929,
+    });
+    await expect(camera.getLiveViewURL()).resolves.toBeUndefined();
+    expect(log.warn).toHaveBeenCalledWith(
+      'Blink Pan-Tilt - LiveView refused by Blink: Mini is offline, code 1929'
+    );
+  });
+});

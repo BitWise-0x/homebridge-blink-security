@@ -7,7 +7,7 @@ import type { Logger } from 'homebridge';
 
 import { DEFAULT_HEADERS } from './request.js';
 import type { BlinkAuthClient } from './auth.js';
-import { sleep } from './utils.js';
+import { logSafe, sleep } from './utils.js';
 
 interface CacheEntry {
   data: unknown;
@@ -74,11 +74,42 @@ export function rateLimitPauseMs(
   return backoff;
 }
 
-/** A response Blink answered with an error status, after any retries. */
+// Blink's own reason for an answer, e.g. "Mini is offline, code 1929", as
+// one short log-safe line; '' when the body carries none.
+export function blinkReason(data: unknown): string {
+  if (typeof data !== 'object' || data === null) {
+    return '';
+  }
+  const { message, code } = data as { message?: unknown; code?: unknown };
+  const parts: string[] = [];
+  const text = typeof message === 'string' ? logSafe(message, 200) : '';
+  if (text) {
+    parts.push(text);
+  }
+  if (typeof code === 'number' && Number.isFinite(code)) {
+    parts.push(`code ${code}`);
+  }
+  return parts.join(', ');
+}
+
+/** An error's message, with Blink's reason when it gave one. */
+export function describeError(err: unknown): string {
+  if (err instanceof BlinkHttpError && err.reason) {
+    return `${err.message}: ${err.reason}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * A response Blink answered with an error status, after any retries. The
+ * message stays `METHOD path (status)`, which callers match on; Blink's own
+ * text is kept apart in `reason`.
+ */
 export class BlinkHttpError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly reason = ''
   ) {
     super(message);
     this.name = 'BlinkHttpError';
@@ -346,11 +377,15 @@ export class BlinkClient {
       if (!/busy/i.test(res.data?.message ?? '')) {
         throw new BlinkHttpError(
           `${method} ${resolvedPath} (${res.status})`,
-          res.status
+          res.status,
+          blinkReason(res.data)
         );
       }
     } else if (res.status >= 400) {
-      const line = `${method} ${resolvedPath} (${res.status} ${res.statusText})`;
+      const reason = blinkReason(res.data);
+      const line =
+        `${method} ${resolvedPath} (${res.status} ${res.statusText})` +
+        (reason ? `: ${reason}` : '');
       if (expectedStatuses.includes(res.status)) {
         this.log.debug(line);
       } else {
@@ -358,7 +393,8 @@ export class BlinkClient {
       }
       throw new BlinkHttpError(
         `${method} ${resolvedPath} (${res.status})`,
-        res.status
+        res.status,
+        reason
       );
     }
 

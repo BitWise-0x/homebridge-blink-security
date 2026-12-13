@@ -637,3 +637,73 @@ describe('Blink.refreshData device discovery', () => {
     });
   });
 });
+
+describe('Blink.refreshData device inventory', () => {
+  function debugLines(log: Logger, text: string): unknown[][] {
+    return (log.debug as ReturnType<typeof vi.fn>).mock.calls.filter(([l]) =>
+      String(l).includes(text)
+    );
+  }
+  function infoLines(log: Logger, text: string): unknown[][] {
+    return (log.info as ReturnType<typeof vi.fn>).mock.calls.filter(([l]) =>
+      String(l).includes(text)
+    );
+  }
+
+  it('describes each device once, with field names only', async () => {
+    const { blink, log } = makeBlink(
+      makeHomescreen({ owls: [makeDevice(7, 'Desk', 'owl')] })
+    );
+    await blink.refreshData();
+    await blink.refreshData();
+    const lines = debugLines(log, 'Blink device 7 in "owls"');
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0][0])).toContain('type=owl, fields=created_at,');
+    expect(String(lines[0][0])).not.toContain('TEST7');
+  });
+
+  it('reports a type new to its group once, in any group', async () => {
+    const { blink, log } = makeBlink(
+      makeHomescreen({
+        cameras: [makeDevice(42, 'Yard', 'sedona')],
+        owls: [
+          makeDevice(7, 'Pan-Tilt', 'dunlin'),
+          makeDevice(8, 'B', 'dunlin'),
+        ],
+      })
+    );
+    await blink.refreshData();
+    await blink.refreshData();
+    expect(infoLines(log, 'type "dunlin" in the "owls" group')).toHaveLength(1);
+    expect(infoLines(log, 'type "sedona" in the "cameras" group')).toHaveLength(
+      1
+    );
+  });
+
+  it('stays quiet about known types', async () => {
+    const { blink, log } = makeBlink(
+      makeHomescreen({
+        cameras: [
+          makeDevice(42, 'Closet', 'xt'),
+          makeDevice(43, 'Yard', 'default'),
+          { ...makeDevice(44, 'Old'), type: undefined },
+        ],
+        owls: [makeDevice(7, 'Desk', 'owl')],
+      })
+    );
+    await blink.refreshData();
+    expect(infoLines(log, 'list of known types')).toHaveLength(0);
+  });
+
+  it('summarizes attached accessories', async () => {
+    const { blink, log } = makeBlink(
+      makeHomescreen({
+        cameras: [makeDevice(42, 'Closet', 'xt')],
+        accessories: { rosie: [{ id: 1 }], storm: [] },
+      })
+    );
+    await blink.refreshData();
+    await blink.refreshData();
+    expect(debugLines(log, 'Blink accessories: rosie=1')).toHaveLength(1);
+  });
+});
