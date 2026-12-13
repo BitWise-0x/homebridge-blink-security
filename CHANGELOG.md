@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.2.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.1...v2.2.2-beta.1) (2026-12-13)
+
+### Bug Fixes
+
+* **motion:** read clips from Blink's v4 media list ([1a2dd29](https://github.com/BitWise-0x/homebridge-blink-security/commit/1a2dd29bd38908cc8bd0ec8b66ed9f4334edb76a))
+
 ## [2.2.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.0...v2.2.1) (2026-12-11)
 
 ### Performance Improvements
