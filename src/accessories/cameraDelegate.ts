@@ -45,7 +45,8 @@ import {
   rtpOutputUrl,
   selectStreamAddress,
 } from '../lib/streamAddress.js';
-import { sleep } from '../lib/utils.js';
+import { logSafe, sleep, streamHost } from '../lib/utils.js';
+import { describeError } from '../lib/client.js';
 
 interface SessionInfo {
   address: string;
@@ -250,70 +251,31 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         liveViewURL = await this.blinkCamera.getLiveViewURL(30);
       } catch (err) {
         this.log.warn(
-          `${this.blinkCamera.name} - LiveView request failed: ${err instanceof Error ? err.message : String(err)}`
+          `${this.blinkCamera.name} - LiveView request failed: ${describeError(err)}`
         );
       }
     }
 
     if (liveViewURL) {
-      this.log.debug(`${this.blinkCamera.name} - LiveView: ${liveViewURL}`);
+      this.log.debug(
+        `${this.blinkCamera.name} - LiveView: ${streamHost(liveViewURL)}`
+      );
     } else {
       this.log.warn(`${this.blinkCamera.name} - LiveView: unavailable`);
     }
 
-    const urlRegex = /([a-z]+):\/\/([^:/]+)(?::[0-9]+)?(\/.*)/;
-    if (liveViewURL?.startsWith('immis') && urlRegex.test(liveViewURL)) {
-      // IMMI protocol — MPEG-TS over TLS
-      const [, protocol, host, path] = urlRegex.exec(liveViewURL)!;
-      // Extract connectionId, serial, and clientId from the IMMI URL
-      // URL format: immis://HOST:443/CONNECTION_ID__IMDS_SERIAL?client_id=CAMERA_ID
-      const pathWithoutQuery = path.split('?')[0].replace(/^\//, '');
-      const connectionId = pathWithoutQuery.replace(/__.*$/, '');
-      const imdsMatch = pathWithoutQuery.match(/__IMDS_(.+)$/);
-      const serial = imdsMatch ? imdsMatch[1].substring(0, 16) : '';
-      const clientIdParam = new URL(
-        liveViewURL.replace('immis://', 'https://')
-      ).searchParams.get('client_id');
-      const clientId = clientIdParam ? parseInt(clientIdParam, 10) : 0;
-      const [listenPort] = await reservePorts({ count: 1 });
-      const proxyServer = await this.createImmiTunnel(
-        listenPort,
-        host,
-        clientId,
-        connectionId,
-        serial
-      );
-      this.proxySessions.set(request.sessionID, {
-        protocol,
-        host,
-        path,
-        listenPort,
-        proxyServer,
-        isImmi: true,
-      });
-    } else if (liveViewURL?.startsWith('rtsp') && urlRegex.test(liveViewURL)) {
-      // RTSPS — proxy handles RTSP negotiation and serves MPEG-TS over local TCP
-      const [, protocol, host, path] = urlRegex.exec(liveViewURL)!;
-      const [listenPort] = await reservePorts({ count: 1 });
-      const proxyServer = new RtspToH264Proxy(
-        listenPort,
-        host,
-        path,
-        '0.0.0.0',
-        443,
-        this.log
-      );
-      await proxyServer.start();
-      this.proxySessions.set(request.sessionID, {
-        protocol,
-        host,
-        path,
-        listenPort,
-        proxyServer,
-        isRtsp: true,
-      });
-    } else if (liveViewURL) {
-      this.proxySessions.set(request.sessionID, { path: liveViewURL });
+    const proxy = liveViewURL
+      ? await this.openLiveViewProxy(liveViewURL)
+      : undefined;
+    // The accessory may have been torn down while the stream was requested;
+    // nothing would ever stop a proxy stored now.
+    if (proxy && this.destroyed) {
+      await proxy.proxyServer?.stop().catch(() => undefined);
+      callback(undefined, response);
+      return;
+    }
+    if (proxy) {
+      this.proxySessions.set(request.sessionID, proxy);
     } else {
       // No live view — save thumbnail to temp file as static fallback
       try {
@@ -723,7 +685,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
           this.log.warn(
             `${this.blinkCamera.name} - LiveView lost (code ${code}), retrying (${retries + 1}/${BlinkCameraDelegate.MAX_STREAM_RETRIES})...`
           );
-          this.retryImmiStream(sessionID, video, audio).catch(err =>
+          this.retryStream(sessionID, video, audio).catch(err =>
             this.log.error(`${this.blinkCamera.name} - Retry failed: ${err}`)
           );
         } else {
@@ -911,7 +873,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.audioDisabledSessions.clear();
   }
 
-  private async retryImmiStream(
+  private async retryStream(
     sessionID: string,
     video: VideoInfo,
     audio: AudioInfo
@@ -940,7 +902,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       liveViewURL = await this.blinkCamera.getLiveViewURL(30);
     } catch (err) {
       this.log.warn(
-        `${this.blinkCamera.name} - Retry: LiveView request failed: ${err instanceof Error ? err.message : String(err)}`
+        `${this.blinkCamera.name} - Retry: LiveView request failed: ${describeError(err)}`
       );
     }
 
@@ -950,55 +912,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       return;
     }
 
-    if (!liveViewURL?.startsWith('immis')) {
-      this.log.warn(
-        `${this.blinkCamera.name} - Retry: no IMMI URL returned, giving up`
-      );
-      this.streamRetries.delete(sessionID);
-      this.controller?.forceStopStreamingSession(sessionID);
-      return;
-    }
-
-    // Parse the new IMMI URL and create a fresh tunnel
-    const urlRegex = /([a-z]+):\/\/([^:/]+)(?::[0-9]+)?(\/.*)/;
-    const match = urlRegex.exec(liveViewURL);
-    if (!match) {
-      this.streamRetries.delete(sessionID);
-      this.controller?.forceStopStreamingSession(sessionID);
-      return;
-    }
-
-    const [, protocol, host, path] = match;
-    const pathWithoutQuery = path.split('?')[0].replace(/^\//, '');
-    const connectionId = pathWithoutQuery.replace(/__.*$/, '');
-    const imdsMatch = pathWithoutQuery.match(/__IMDS_(.+)$/);
-    const serial = imdsMatch ? imdsMatch[1].substring(0, 16) : '';
-    const clientIdParam = new URL(
-      liveViewURL.replace('immis://', 'https://')
-    ).searchParams.get('client_id');
-    const clientId = clientIdParam ? parseInt(clientIdParam, 10) : 0;
-
-    const [listenPort] = await reservePorts({ count: 1 });
-    const proxyServer = await this.createImmiTunnel(
-      listenPort,
-      host,
-      clientId,
-      connectionId,
-      serial
-    );
-
-    this.proxySessions.set(sessionID, {
-      protocol,
-      host,
-      path,
-      listenPort,
-      proxyServer,
-      isImmi: true,
-    });
-
-    this.log.debug(`${this.blinkCamera.name} - LiveView: ${liveViewURL}`);
-
-    // Restore sessionInfo from cache so startStream can access it
+    // HomeKit may have stopped the session meanwhile; a proxy opened for it
+    // would have no owner.
     const sessionInfo = this.sessionInfoCache.get(sessionID);
     if (!sessionInfo) {
       this.log.warn(
@@ -1008,9 +923,97 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       this.controller?.forceStopStreamingSession(sessionID);
       return;
     }
+
+    const proxy = liveViewURL
+      ? await this.openLiveViewProxy(liveViewURL)
+      : undefined;
+    if (!proxy || this.destroyed || !this.sessionInfoCache.has(sessionID)) {
+      await proxy?.proxyServer?.stop().catch(() => undefined);
+      if (!proxy) {
+        this.log.warn(
+          `${this.blinkCamera.name} - Retry: no usable LiveView URL returned, giving up`
+        );
+      }
+      this.streamRetries.delete(sessionID);
+      this.controller?.forceStopStreamingSession(sessionID);
+      return;
+    }
+    this.proxySessions.set(sessionID, proxy);
+
+    this.log.debug(
+      `${this.blinkCamera.name} - LiveView: ${streamHost(`${proxy.protocol}://${proxy.host}`)}`
+    );
+
+    // Restore sessionInfo from cache so startStream can access it
     this.pendingSessions.set(sessionID, sessionInfo);
 
     await this.startStream(sessionID, video, audio);
+  }
+
+  /**
+   * Open the local proxy for a liveview URL: IMMI (MPEG-TS over TLS) or
+   * RTSPS. Any other scheme gets no proxy, so the caller serves the snapshot.
+   */
+  private async openLiveViewProxy(
+    liveViewURL: string
+  ): Promise<ProxySession | undefined> {
+    try {
+      return await this.openProxyFor(liveViewURL);
+    } catch (err) {
+      this.log.warn(
+        `${this.blinkCamera.name} - LiveView: could not open ${streamHost(liveViewURL)}: ${describeError(err)}`
+      );
+      return undefined;
+    }
+  }
+
+  private async openProxyFor(
+    liveViewURL: string
+  ): Promise<ProxySession | undefined> {
+    const urlRegex = /([a-z]+):\/\/([^:/]+)(?::[0-9]+)?(\/.*)/;
+    const match = urlRegex.exec(liveViewURL);
+    if (match && liveViewURL.startsWith('immis')) {
+      const [, protocol, host, path] = match;
+      // URL format: immis://HOST:443/CONNECTION_ID__IMDS_SERIAL?client_id=CAMERA_ID
+      const pathWithoutQuery = path.split('?')[0].replace(/^\//, '');
+      const connectionId = pathWithoutQuery.replace(/__.*$/, '');
+      const imdsMatch = pathWithoutQuery.match(/__IMDS_(.+)$/);
+      const serial = imdsMatch ? imdsMatch[1].substring(0, 16) : '';
+      const clientIdParam = new URL(
+        liveViewURL.replace('immis://', 'https://')
+      ).searchParams.get('client_id');
+      const clientId = clientIdParam ? parseInt(clientIdParam, 10) : 0;
+      const [listenPort] = await reservePorts({ count: 1 });
+      const proxyServer = await this.createImmiTunnel(
+        listenPort,
+        host,
+        clientId,
+        connectionId,
+        serial
+      );
+      return { protocol, host, path, listenPort, proxyServer, isImmi: true };
+    }
+    if (match && liveViewURL.startsWith('rtsp')) {
+      // RTSPS: the proxy handles RTSP negotiation and serves MPEG-TS over
+      // local TCP.
+      const [, protocol, host, path] = match;
+      const [listenPort] = await reservePorts({ count: 1 });
+      const proxyServer = new RtspToH264Proxy(
+        listenPort,
+        host,
+        path,
+        '0.0.0.0',
+        443,
+        this.log
+      );
+      await proxyServer.start();
+      return { protocol, host, path, listenPort, proxyServer, isRtsp: true };
+    }
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(liveViewURL)?.[1] ?? 'unknown';
+    this.log.warn(
+      `${this.blinkCamera.name} - LiveView: unsupported stream type "${logSafe(scheme)}"`
+    );
+    return undefined;
   }
 
   private async createImmiTunnel(

@@ -100,9 +100,9 @@ describe('BlinkCameraDelegate.shutdown', () => {
 
     const retry = (
       delegate as unknown as {
-        retryImmiStream: (id: string, v: unknown, a: unknown) => Promise<void>;
+        retryStream: (id: string, v: unknown, a: unknown) => Promise<void>;
       }
-    ).retryImmiStream.call(delegate, 's1', {}, {});
+    ).retryStream.call(delegate, 's1', {}, {});
 
     await delegate.shutdown();
     await retry;
