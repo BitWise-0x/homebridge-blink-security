@@ -13,6 +13,16 @@ All notable changes to this project will be documented in this file. See
 
 * **liveview:** share stream setup between start and retry ([79531e9](https://github.com/BitWise-0x/homebridge-blink-security/commit/79531e98dcc54b878631401ead630bf6fd1da3e9))
 
+## [2.3.0-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.2-beta.1...v2.3.0-beta.1) (2026-12-13)
+
+### NEW! Features
+
+* **diagnostics:** report Blink's reasons and new device types ([21f4ae3](https://github.com/BitWise-0x/homebridge-blink-security/commit/21f4ae389b5660dda6b977710d357405c6093277)), closes [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+
+### Bug Fixes
+
+* **liveview:** share stream setup between start and retry ([79531e9](https://github.com/BitWise-0x/homebridge-blink-security/commit/79531e98dcc54b878631401ead630bf6fd1da3e9))
+
 ## [2.2.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.1...v2.2.2-beta.1) (2026-12-13)
 
 ### Bug Fixes
