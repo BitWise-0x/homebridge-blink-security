@@ -446,7 +446,7 @@ describe('BlinkClient', () => {
 
       const err = await client.get('/test', 0).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(BlinkHttpError);
-      // The message keeps its shape: callers match on it.
+      // The message keeps its shape, since callers match on it.
       expect((err as BlinkHttpError).message).toBe('GET /test (409)');
       expect((err as BlinkHttpError).reason).toBe('Mini is offline, code 1929');
       expect(describeError(err)).toBe(

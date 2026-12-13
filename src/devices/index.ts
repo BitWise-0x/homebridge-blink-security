@@ -59,7 +59,7 @@ export const DOORBELL_DEVICE_TYPE = 'lotus';
 export const DOORBELL_REFUSAL_TTL = 60 * 60;
 
 // Device types seen in the field per homescreen group. Diagnostic only, like
-// KNOWN_OWL_CODENAMES: routing follows the group, never the type.
+// KNOWN_OWL_CODENAMES, since routing follows the group, never the type.
 const KNOWN_DEVICE_TYPES: Record<string, readonly string[]> = {
   cameras: ['default', 'white', 'xt', 'xt2', 'catalina'],
   owls: KNOWN_OWL_CODENAMES,
@@ -317,9 +317,9 @@ export class Blink {
   }
 
   /**
-   * Describe each device the first time it appears: its homescreen group,
-   * type and field names (never values), plus the accessory groups attached
-   * to the account. A type new to a group is reported once at info level.
+   * Describe each device the first time it appears, with its homescreen
+   * group, type and field names (never values), plus the accessory groups
+   * attached to the account. A type new to a group is reported once at info level.
    * This is what a support issue for a new model needs.
    */
   private noteDeviceInventory(homescreen: unknown): void {

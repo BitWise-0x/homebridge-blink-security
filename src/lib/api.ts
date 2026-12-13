@@ -15,7 +15,7 @@ const NOT_A_DOORBELL_STATUSES = [400, 404];
 export const MEDIA_REFUSED_STATUSES = [402, 403, 404];
 
 // The v4 media list gives absolute URLs. Only a path, or a URL on the API
-// host reduced to its path, is kept: the client sends the account token with
+// host reduced to its path, is kept. The client sends the account token with
 // every request, so a URL on any other host is dropped.
 function toApiPath(url: unknown, apiHost: string): string | undefined {
   if (typeof url !== 'string' || !url) {
@@ -414,7 +414,7 @@ export class BlinkApi {
 
   async getMediaChange(maxTTL = 15): Promise<MediaChangeResponse> {
     // Round the start down to the minute so the URL (and thus the client
-    // cache key) is stable across calls: a millisecond-precision timestamp
+    // cache key) is stable across calls, since a millisecond-precision timestamp
     // makes every request unique and defeats the TTL cache entirely. v1
     // media/changed no longer lists new clips; v4 answers newest first, up
     // to 200 per page, so one page covers the window.

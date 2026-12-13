@@ -14,7 +14,7 @@ interface CacheEntry {
   timestamp: number;
 }
 
-// How long a cached response is kept, at least: entries older than the
+// How long a cached response is kept, at least. Entries older than the
 // longest maxTTL requested so far can never be served, and keys that embed a
 // time (the media list's start_time) are never asked for again, so they are
 // pruned.

@@ -951,7 +951,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   }
 
   /**
-   * Open the local proxy for a liveview URL: IMMI (MPEG-TS over TLS) or
+   * Open the local proxy for a liveview URL, IMMI (MPEG-TS over TLS) or
    * RTSPS. Any other scheme gets no proxy, so the caller serves the snapshot.
    */
   private async openLiveViewProxy(
@@ -994,7 +994,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       return { protocol, host, path, listenPort, proxyServer, isImmi: true };
     }
     if (match && liveViewURL.startsWith('rtsp')) {
-      // RTSPS: the proxy handles RTSP negotiation and serves MPEG-TS over
+      // The RTSPS proxy handles RTSP negotiation and serves MPEG-TS over
       // local TCP.
       const [, protocol, host, path] = match;
       const [listenPort] = await reservePorts({ count: 1 });

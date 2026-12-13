@@ -5,7 +5,7 @@ import type { API, Logger, PlatformConfig } from 'homebridge';
 /**
  * The poll loop re-arms itself with setTimeout after each cycle, so anything
  * that stalls a cycle stops polling entirely until it unblocks. A hung
- * media list request did exactly that: refreshData awaits it through
+ * media list request did exactly that. refreshData awaits it through
  * pollLocalStorage, so the homescreen poll went silent for the full 30s
  * axios timeout.
  */
@@ -73,7 +73,7 @@ describe('BlinkSecurityPlatform poll loop', () => {
   });
 
   it('reschedules the next poll when refreshData never settles', async () => {
-    // Models the hung media list request: the promise stays pending, so a
+    // Models the hung media list request. The promise stays pending, so a
     // loop that awaits it unbounded never reaches its reschedule.
     internals.blink = { refreshData: () => new Promise<void>(() => {}) };
 
