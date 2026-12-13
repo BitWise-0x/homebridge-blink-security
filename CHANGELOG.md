@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.3.0-beta.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.0-beta.1...v2.3.0-beta.2) (2026-12-13)
+
+### Bug Fixes
+
+* **media:** cache refused media lists and close failed live view sockets ([a3e9762](https://github.com/BitWise-0x/homebridge-blink-security/commit/a3e9762d813892e81be276e16cd94a62e61c4f81))
+
 ## [2.3.0-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.2-beta.1...v2.3.0-beta.1) (2026-12-13)
 
 ### NEW! Features
