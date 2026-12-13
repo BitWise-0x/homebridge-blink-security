@@ -11,11 +11,37 @@ import { ExponentialBackoff, sleep } from './utils.js';
 // that no longer exists.
 const NOT_A_DOORBELL_STATUSES = [400, 404];
 
+// What the media list may answer an account it holds no clips for.
+export const MEDIA_REFUSED_STATUSES = [402, 403, 404];
+
+// The v4 media list gives absolute URLs. Only a path, or a URL on the API
+// host reduced to its path, is kept: the client sends the account token with
+// every request, so a URL on any other host is dropped.
+function toApiPath(url: unknown, apiHost: string): string | undefined {
+  if (typeof url !== 'string' || !url) {
+    return undefined;
+  }
+  if (url.startsWith('/') && !url.startsWith('//')) {
+    return url;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  return parsed.protocol === 'https:' && parsed.host === apiHost
+    ? `${parsed.pathname}${parsed.search}`
+    : undefined;
+}
+
 export class BlinkApi {
   readonly client: BlinkClient;
   private readonly log: Logger;
   readonly options: BlinkOptions;
   private readonly _lockCache = new Map<string, Promise<unknown>>();
+  // Hosts of dropped media URLs, so each is logged once.
+  private readonly droppedMediaHosts = new Set<string>();
 
   constructor(
     authClient: BlinkAuthClient,
@@ -387,16 +413,49 @@ export class BlinkApi {
   // --- Media ---
 
   async getMediaChange(maxTTL = 15): Promise<MediaChangeResponse> {
-    // Round `since` down to the minute so the URL (and thus the client
-    // cache key) is stable across calls — a millisecond-precision timestamp
-    // makes every request unique and defeats the TTL cache entirely.
-    const since = new Date(
+    // Round the start down to the minute so the URL (and thus the client
+    // cache key) is stable across calls: a millisecond-precision timestamp
+    // makes every request unique and defeats the TTL cache entirely. v1
+    // media/changed no longer lists new clips; v4 answers newest first, up
+    // to 200 per page, so one page covers the window.
+    const startTime = new Date(
       Math.floor(Date.now() / 60_000) * 60_000 - 24 * 60 * 60 * 1000
-    ).toISOString();
-    return this.client.get<MediaChangeResponse>(
-      `/api/v1/accounts/{accountID}/media/changed?since=${since}&page=0`,
-      maxTTL
+    )
+      .toISOString()
+      .replace(/\.\d{3}Z$/, '+0000');
+    const res = await this.client.get<MediaChangeResponse>(
+      `/api/v4/accounts/{accountID}/media?start_time=${encodeURIComponent(startTime)}`,
+      maxTTL,
+      MEDIA_REFUSED_STATUSES
     );
+    const apiHost = URL.canParse(this.client.baseURL)
+      ? new URL(this.client.baseURL).host
+      : '';
+    const media = Array.isArray(res?.media) ? res.media : [];
+    return {
+      ...res,
+      media: media
+        .filter(entry => typeof entry === 'object' && entry !== null)
+        .map(entry => ({
+          ...entry,
+          thumbnail: this.mediaPath(entry.thumbnail, apiHost) ?? '',
+          media: this.mediaPath(entry.media, apiHost),
+        })),
+    };
+  }
+
+  private mediaPath(url: unknown, apiHost: string): string | undefined {
+    const path = toApiPath(url, apiHost);
+    if (path === undefined && typeof url === 'string' && url) {
+      const host = URL.canParse(url) ? new URL(url).host : 'unparseable';
+      if (!this.droppedMediaHosts.has(host)) {
+        this.droppedMediaHosts.add(host);
+        this.log.debug(
+          `Media URL on ${host} ignored: only ${apiHost || 'the API host'} gets the account token`
+        );
+      }
+    }
+    return path;
   }
 
   async getMediaCount(maxTTL = 60): Promise<MediaCountResponse> {

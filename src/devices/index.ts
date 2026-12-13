@@ -7,6 +7,7 @@ import {
   type HomescreenCamera,
   type HomescreenSiren,
   type MediaEntry,
+  MEDIA_REFUSED_STATUSES,
 } from '../lib/api.js';
 import type { BlinkAuthClient } from '../lib/auth.js';
 import { DEFAULT_OPTIONS, type BlinkOptions } from '../lib/config.js';
@@ -26,6 +27,7 @@ import {
   type LocalStoragePollState,
 } from './localStorage.js';
 import { ExponentialBackoff } from '../lib/utils.js';
+import { BlinkHttpError } from '../lib/client.js';
 import {
   BlinkPushListener,
   isDoorbellPress,
@@ -55,6 +57,7 @@ export const DOORBELL_DEVICE_TYPE = 'lotus';
 // asked again. A refusal says nothing about how long it holds, so it is
 // neither re-asked on every poll nor trusted for good.
 export const DOORBELL_REFUSAL_TTL = 60 * 60;
+
 // Local-storage manifest polling is heavier than the cloud media check
 // (command POST + completion polling + manifest GET), so it runs on its own
 // slower cadence than the main refresh loop.
@@ -852,7 +855,7 @@ export class Blink {
   /**
    * Poll the sync module local-storage manifest for new clips and surface
    * them as motion events. This is the only motion source for accounts
-   * without Blink cloud clip storage (no subscription), where media/changed
+   * without Blink cloud clip storage (no subscription), where the media list
    * is always empty (#55). In "auto" mode the fallback engages only while
    * the cloud media list is empty, so subscribers never pay the extra cost.
    */
@@ -865,13 +868,20 @@ export class Blink {
     let cloudMediaEmpty: boolean | undefined;
     if (mode === 'auto') {
       // Same cached request the motion path makes — effectively free.
+      // Entries without a clip, and a refused media list, both mean the
+      // account has no cloud clips to watch.
       const res = await this.api
         .getMediaChange(this.motionPoll)
-        .catch(() => undefined);
+        .catch((err: unknown) =>
+          err instanceof BlinkHttpError &&
+          MEDIA_REFUSED_STATUSES.includes(err.status)
+            ? { media: [] as MediaEntry[] }
+            : undefined
+        );
       if (!res) {
         return;
       }
-      cloudMediaEmpty = (res.media || []).length === 0;
+      cloudMediaEmpty = !(res.media || []).some(m => m.media);
     }
 
     for (const network of this.networks.values()) {

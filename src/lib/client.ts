@@ -14,6 +14,12 @@ interface CacheEntry {
   timestamp: number;
 }
 
+// How long a cached response is kept, at least: entries older than the
+// longest maxTTL requested so far can never be served, and keys that embed a
+// time (the media list's start_time) are never asked for again, so they are
+// pruned.
+export const CACHE_MAX_AGE_MS = 3600 * 1000;
+
 // A cached token returns immediately, so anything above this means a refresh
 // was actually awaited.
 const TOKEN_WAIT_WARN_MS = 1000;
@@ -84,6 +90,7 @@ export class BlinkClient {
   private readonly log: Logger;
   private readonly client: AxiosInstance;
   private readonly cache = new Map<string, CacheEntry>();
+  private cacheMaxAgeMs = CACHE_MAX_AGE_MS;
   private readonly inflight = new Map<string, Promise<unknown>>();
   private pausedUntil = 0;
   private rateLimitStrikes = 0;
@@ -125,7 +132,7 @@ export class BlinkClient {
     return this.authClient.session?.accountId;
   }
 
-  private get baseURL(): string {
+  get baseURL(): string {
     return (
       this.authClient.session?.regionHost ??
       'https://rest-prod.immedia-semi.com'
@@ -153,6 +160,7 @@ export class BlinkClient {
     maxTTL = 1,
     expectedStatuses: readonly number[] = []
   ): Promise<T> {
+    this.cacheMaxAgeMs = Math.max(this.cacheMaxAgeMs, maxTTL * 1000);
     if (maxTTL <= 0) {
       return this._request<T>(
         'GET',
@@ -355,7 +363,13 @@ export class BlinkClient {
     }
 
     if (method === 'GET' && res.status === 200) {
-      this.cache.set(cacheKey, { data: res.data, timestamp: Date.now() });
+      const now = Date.now();
+      for (const [key, entry] of this.cache) {
+        if (now - entry.timestamp > this.cacheMaxAgeMs) {
+          this.cache.delete(key);
+        }
+      }
+      this.cache.set(cacheKey, { data: res.data, timestamp: now });
     }
 
     if (method !== 'GET') {

@@ -30,6 +30,7 @@ import {
   BlinkClient,
   BlinkHttpError,
   BlinkRateLimitError,
+  CACHE_MAX_AGE_MS,
   RATE_LIMIT_PAUSE_MS,
   rateLimitPauseMs,
 } from '../client.js';
@@ -149,6 +150,57 @@ describe('BlinkClient', () => {
       expect(mockRequest).toHaveBeenCalledTimes(2);
 
       Date.now = originalNow;
+    });
+
+    it('prunes entries older than the longest TTL', async () => {
+      const cache = (client as unknown as { cache: Map<string, unknown> })
+        .cache;
+      const originalNow = Date.now;
+      const start = originalNow();
+      try {
+        for (let minute = 0; minute < 120; minute++) {
+          Date.now = vi.fn(() => start + minute * 60_000);
+          mockRequest.mockResolvedValueOnce({
+            status: 200,
+            statusText: 'OK',
+            data: { minute },
+          });
+          await client.get(`/media?start_time=${minute}`, 15);
+        }
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(cache.size).toBe(CACHE_MAX_AGE_MS / 60_000 + 1);
+      expect(cache.has('GET:/media?start_time=119')).toBe(true);
+      expect(cache.has('GET:/media?start_time=0')).toBe(false);
+    });
+
+    it('keeps an entry for as long as its caller caches it', async () => {
+      const cache = (client as unknown as { cache: Map<string, unknown> })
+        .cache;
+      const originalNow = Date.now;
+      const start = originalNow();
+      try {
+        Date.now = vi.fn(() => start);
+        mockRequest.mockResolvedValueOnce({
+          status: 200,
+          statusText: 'OK',
+          data: { slow: true },
+        });
+        await client.get('/slow', 7200);
+        Date.now = vi.fn(() => start + 90 * 60_000);
+        mockRequest.mockResolvedValueOnce({
+          status: 200,
+          statusText: 'OK',
+          data: { other: true },
+        });
+        await client.get('/other', 15);
+        expect(await client.get('/slow', 7200)).toEqual({ slow: true });
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(cache.has('GET:/slow')).toBe(true);
+      expect(mockRequest).toHaveBeenCalledTimes(2);
     });
   });
 

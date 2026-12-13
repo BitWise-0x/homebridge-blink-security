@@ -7,6 +7,7 @@ import {
   MOTION_TRIGGER_DECAY,
 } from '../index.js';
 import type { HomescreenCamera } from '../base.js';
+import { BlinkHttpError } from '../../lib/client.js';
 import type { BlinkAuthClient } from '../../lib/auth.js';
 import type { BlinkOptions } from '../../lib/config.js';
 import { DEFAULT_OPTIONS } from '../../lib/config.js';
@@ -329,7 +330,7 @@ describe('Blink.pollLocalStorage', () => {
   it('stays idle in auto mode when cloud media exists', async () => {
     const { api, poll, state } = makeHarness();
     api.getMediaChange.mockResolvedValue({
-      media: [{ id: 1, created_at: '2026-07-22T00:00:00Z' }],
+      media: [{ id: 1, created_at: '2026-07-22T00:00:00Z', media: '/clip' }],
     });
 
     await poll();
@@ -337,6 +338,41 @@ describe('Blink.pollLocalStorage', () => {
     await poll();
     await flush();
 
+    expect(api.requestLocalStorageManifest).not.toHaveBeenCalled();
+  });
+
+  it('polls in auto mode when the cloud list holds no clips', async () => {
+    const { api, poll, state } = makeHarness();
+    api.getMediaChange.mockResolvedValue({
+      media: [{ id: 1, created_at: '2026-07-22T00:00:00Z', thumbnail: '/t' }],
+    });
+
+    await poll();
+    state()!.nextPollAt = 0;
+    await poll();
+    await flush();
+
+    expect(api.requestLocalStorageManifest).toHaveBeenCalledTimes(1);
+  });
+
+  it('polls in auto mode when the media list is refused', async () => {
+    const { api, poll, state } = makeHarness();
+    api.getMediaChange.mockRejectedValue(new BlinkHttpError('GET (403)', 403));
+
+    await poll();
+    state()!.nextPollAt = 0;
+    await poll();
+    await flush();
+
+    expect(api.requestLocalStorageManifest).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the cycle in auto mode when the media list fails otherwise', async () => {
+    const { api, poll, state } = makeHarness();
+    api.getMediaChange.mockRejectedValue(new BlinkHttpError('GET (500)', 500));
+
+    await poll();
+    expect(state()).toBeUndefined();
     expect(api.requestLocalStorageManifest).not.toHaveBeenCalled();
   });
 
@@ -419,6 +455,7 @@ describe('Blink.pollLocalStorage', () => {
           network_id: 100,
           device: 'camera',
           thumbnail: '',
+          media: '/clip',
         },
       ],
     });
