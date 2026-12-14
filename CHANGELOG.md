@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.3.2-beta.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.2-beta.1...v2.3.2-beta.2) (2026-12-14)
+
+### Bug Fixes
+
+* **accessories:** drop the doubled prefix from accessories renamed in Blink ([c8cb16c](https://github.com/BitWise-0x/homebridge-blink-security/commit/c8cb16c1f54a6753943fbd7312a8ae8e384ba5e6))
+
 ## [2.3.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.1...v2.3.2-beta.1) (2026-12-14)
 
 ### Bug Fixes
