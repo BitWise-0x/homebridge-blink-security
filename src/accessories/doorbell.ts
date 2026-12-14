@@ -12,6 +12,7 @@ import type {
 import type { BlinkDoorbell } from '../devices/doorbell.js';
 import type { BlinkOptions } from '../lib/config.js';
 import { routineInfo } from '../lib/logInfo.js';
+import { repairCachedNames } from './names.js';
 import {
   BlinkCameraDelegate,
   CONFIGURED_ACCESSORIES,
@@ -50,9 +51,14 @@ export class DoorbellAccessory {
 
     if (existingAccessory) {
       this.accessory = existingAccessory;
+      if (
+        repairCachedNames(existingAccessory, doorbell.name, this.Characteristic)
+      ) {
+        log.debug(`${doorbell.name}: renamed cached names HomeKit rejects`);
+      }
     } else {
       this.accessory = new api.platformAccessory(
-        `Blink ${doorbell.name}`,
+        doorbell.name,
         uuid,
         api.hap.Categories.VIDEO_DOORBELL
       );

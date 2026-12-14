@@ -9,6 +9,7 @@ import type {
 import type { BlinkNetwork } from '../devices/network.js';
 import { ARMED_DELAY } from '../devices/index.js';
 import type { BlinkOptions } from '../lib/config.js';
+import { repairCachedNames } from './names.js';
 
 export class SecuritySystemAccessory {
   private readonly accessory: PlatformAccessory;
@@ -38,9 +39,14 @@ export class SecuritySystemAccessory {
 
     if (existingAccessory) {
       this.accessory = existingAccessory;
+      if (
+        repairCachedNames(existingAccessory, network.name, this.Characteristic)
+      ) {
+        log.debug(`${network.name}: renamed cached names HomeKit rejects`);
+      }
     } else {
       this.accessory = new api.platformAccessory(
-        `Blink ${network.name}`,
+        network.name,
         uuid,
         api.hap.Categories.SECURITY_SYSTEM
       );

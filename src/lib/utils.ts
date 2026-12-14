@@ -76,3 +76,68 @@ export function streamHost(url: string): string {
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(url);
   return match ? `${match[1]}://${logSafe(match[2])}` : 'unparseable URL';
 }
+
+// The characters HAP-NodeJS accepts in a name (util/checkName.js). Outside
+// them it warns and the Home app may refuse the accessory; Blink's default
+// names such as "Outdoor 2K+ - LXH8" fall outside.
+const HOMEKIT_NAME =
+  /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}’'&!._:;()/,-]*[\p{L}\p{N}])?$/u;
+
+export function isHomeKitName(name: string): boolean {
+  return HOMEKIT_NAME.test(name);
+}
+
+// A name HomeKit accepts: composed to NFC, symbols such as `+` and emoji
+// become spaces, and the ends are trimmed to a letter, number or mark.
+// Combining marks stay after a letter, number or mark, and joiners between
+// letters, since Thai, Devanagari, Hebrew or Persian names need them even
+// where HAP's rule still warns. Emoji selectors and keycaps go with their
+// emoji.
+const BASE = /[\p{L}\p{N}]/u;
+const MARK = /[\p{Mn}\p{Mc}]/u;
+const SELECTOR = /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
+const PUNCTUATION = /[\p{Zs}\u2019'&!._:;()/,-]/u;
+const JOINER = /\u200c|\u200d/u;
+const EDGE = /[\p{L}\p{N}\p{M}]/u;
+
+function keepsCharacter(c: string, prev?: string, next?: string): boolean {
+  if (BASE.test(c) || PUNCTUATION.test(c)) {
+    return true;
+  }
+  if (SELECTOR.test(c)) {
+    return false;
+  }
+  const attached = prev !== undefined && (BASE.test(prev) || MARK.test(prev));
+  if (MARK.test(c)) {
+    return attached;
+  }
+  if (JOINER.test(c)) {
+    return attached && next !== undefined && /[\p{L}\p{M}]/u.test(next);
+  }
+  return false;
+}
+
+export function homeKitName(name: string, fallback = 'Blink'): string {
+  const composed = name.normalize('NFC');
+  if (isHomeKitName(composed)) {
+    return composed;
+  }
+  const source = Array.from(composed);
+  const chars: string[] = [];
+  source.forEach((c, i) => {
+    chars.push(keepsCharacter(c, chars.at(-1), source[i + 1]) ? c : ' ');
+  });
+  let start = 0;
+  let end = chars.length;
+  while (start < end && !EDGE.test(chars[start])) {
+    start++;
+  }
+  while (end > start && !EDGE.test(chars[end - 1])) {
+    end--;
+  }
+  const cleaned = chars
+    .slice(start, end)
+    .join('')
+    .replace(/\p{Zs}+/gu, ' ');
+  return cleaned || fallback;
+}

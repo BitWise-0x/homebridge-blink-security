@@ -38,10 +38,14 @@ function makeHarness(opts: {
   armed: boolean;
   motion: boolean;
   alarmTriggering?: boolean;
+  cached?: boolean;
 }) {
   const securityService = new FakeService();
+  const created: string[] = [];
   const accessory = {
     UUID: 'uuid-net',
+    displayName: 'Blink Home',
+    services: [],
     context: {},
     getService: () => undefined,
     addService: () => securityService,
@@ -68,8 +72,12 @@ function makeHarness(opts: {
         Switch: 'Switch',
       },
       uuid: { generate: () => 'uuid-net' },
+      Categories: { SECURITY_SYSTEM: 11 },
     },
-    platformAccessory: class {},
+    platformAccessory: function (name: string) {
+      created.push(name);
+      return accessory;
+    },
   } as unknown as API;
 
   const getMotionDetected = vi.fn().mockResolvedValue(opts.motion);
@@ -96,14 +104,18 @@ function makeHarness(opts: {
     alarmTriggering: opts.alarmTriggering ?? false,
   } as unknown as BlinkOptions;
 
-  const sa = new SecuritySystemAccessory(network, api, log, config, [
-    accessory,
-  ]);
+  const sa = new SecuritySystemAccessory(
+    network,
+    api,
+    log,
+    config,
+    opts.cached === false ? [] : [accessory]
+  );
   const push = () =>
     (
       sa as unknown as { pushStateUpdate: () => Promise<void> }
     ).pushStateUpdate();
-  return { securityService, push, getMotionDetected };
+  return { securityService, push, getMotionDetected, created };
 }
 
 function lastValue(service: FakeService, characteristic: unknown) {
@@ -175,5 +187,16 @@ describe('SecuritySystemAccessory.pushStateUpdate', () => {
       CurrentState.DISARMED
     );
     expect(getMotionDetected).not.toHaveBeenCalled();
+  });
+});
+
+describe('SecuritySystemAccessory naming', () => {
+  it('names a new accessory after the network, prefixed once', () => {
+    const { created } = makeHarness({
+      armed: false,
+      motion: false,
+      cached: false,
+    });
+    expect(created).toEqual(['Blink Home']);
   });
 });
