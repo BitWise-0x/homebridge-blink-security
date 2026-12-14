@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.3.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.1...v2.3.2-beta.1) (2026-12-14)
+
+### Bug Fixes
+
+* **accessories:** clean names HomeKit rejects and drop the doubled Blink prefix ([8b2a93a](https://github.com/BitWise-0x/homebridge-blink-security/commit/8b2a93a3cdd040d5df3aa0c358d4f9dd6c523f41)), closes [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+* **diagnostics:** recognize sedona cameras ([29c823f](https://github.com/BitWise-0x/homebridge-blink-security/commit/29c823fcc4255101df7d8a818c48576a1f39441d))
+
 ## [2.3.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.0...v2.3.1) (2026-12-14)
 
 ### Bug Fixes
