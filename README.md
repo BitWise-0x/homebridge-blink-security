@@ -280,7 +280,7 @@ Automatically recompiles and restarts Homebridge on source changes:
 npm run watch
 ```
 
-This runs a local Homebridge instance in debug mode using the config at `./test/hbConfig/`. Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
+This runs a local Homebridge instance in debug mode with the config at `./test/hbConfig/config.json`, which you create with your own platform block (the setup script uses BSD `sed`, so it runs on macOS). Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
 
 ### Linting & Formatting
 
@@ -291,7 +291,15 @@ npm run prettier    # check formatting
 npm run format      # auto-fix formatting
 ```
 
-Commits must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#summary), enforced by pre-commit hooks via [commitlint](https://commitlint.js.org/) and [husky](https://typicode.github.io/husky/).
+### Tests
+
+```sh
+npm test               # run the test suite
+npm run test:watch     # rerun on changes
+npm run test:coverage  # coverage report
+```
+
+Commits must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#summary), checked by [commitlint](https://commitlint.js.org/) in a [husky](https://typicode.github.io/husky/) commit-msg hook. The pre-commit hook runs lint-staged, a type check and the test suite.
 
 </details>
 
