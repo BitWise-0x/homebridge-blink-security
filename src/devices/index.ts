@@ -53,6 +53,14 @@ export const STATUS_POLL = 20;
 export const ARMED_DELAY = 60;
 export const MOTION_TRIGGER_DECAY = 90;
 export const DOORBELL_DEVICE_TYPE = 'lotus';
+// lotus=Video Doorbell, tulip=Video Doorbell (2nd Gen), orchid=Battery
+// Doorbell 2K+, freesia=Video Doorbell Wired 2K.
+const DOORBELL_DEVICE_TYPES: readonly string[] = [
+  DOORBELL_DEVICE_TYPE,
+  'tulip',
+  'orchid',
+  'freesia',
+];
 // How long a refused doorbell config is taken as the answer before Blink is
 // asked again. A refusal says nothing about how long it holds, so it is
 // neither re-asked on every poll nor trusted for good.
@@ -61,10 +69,10 @@ export const DOORBELL_REFUSAL_TTL = 60 * 60;
 // Device types seen in the field per homescreen group. Diagnostic only, like
 // KNOWN_OWL_CODENAMES, since routing follows the group, never the type.
 const KNOWN_DEVICE_TYPES: Record<string, readonly string[]> = {
-  cameras: ['default', 'white', 'xt', 'xt2', 'catalina'],
+  cameras: ['default', 'white', 'xt', 'xt2', 'catalina', 'sonoran'],
   owls: KNOWN_OWL_CODENAMES,
-  doorbells: [DOORBELL_DEVICE_TYPE],
-  doorbell_buttons: [DOORBELL_DEVICE_TYPE],
+  doorbells: DOORBELL_DEVICE_TYPES,
+  doorbell_buttons: DOORBELL_DEVICE_TYPES,
 };
 
 // Local-storage manifest polling is heavier than the cloud media check
@@ -692,7 +700,7 @@ export class Blink {
         continue;
       }
       const isCandidate =
-        entry.device === DOORBELL_DEVICE_TYPE ||
+        DOORBELL_DEVICE_TYPES.includes(entry.device) ||
         (entry.source !== undefined &&
           DOORBELL_PRESS_SOURCES.includes(entry.source));
       if (!isCandidate) {
