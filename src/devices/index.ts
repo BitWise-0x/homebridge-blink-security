@@ -69,7 +69,7 @@ export const DOORBELL_REFUSAL_TTL = 60 * 60;
 // Device types seen in the field per homescreen group. Diagnostic only, like
 // KNOWN_OWL_CODENAMES, since routing follows the group, never the type.
 const KNOWN_DEVICE_TYPES: Record<string, readonly string[]> = {
-  cameras: ['default', 'white', 'xt', 'xt2', 'catalina', 'sonoran'],
+  cameras: ['default', 'white', 'xt', 'xt2', 'catalina', 'sonoran', 'sedona'],
   owls: KNOWN_OWL_CODENAMES,
   doorbells: DOORBELL_DEVICE_TYPES,
   doorbell_buttons: DOORBELL_DEVICE_TYPES,

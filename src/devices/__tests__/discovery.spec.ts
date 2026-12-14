@@ -690,7 +690,7 @@ describe('Blink.refreshData device inventory', () => {
   it('reports a type new to its group once, in any group', async () => {
     const { blink, log } = makeBlink(
       makeHomescreen({
-        cameras: [makeDevice(42, 'Yard', 'sedona')],
+        cameras: [makeDevice(42, 'Yard', 'mesa')],
         owls: [makeDevice(7, 'A', 'kestrel'), makeDevice(8, 'B', 'kestrel')],
       })
     );
@@ -699,7 +699,7 @@ describe('Blink.refreshData device inventory', () => {
     expect(infoLines(log, 'type "kestrel" in the "owls" group')).toHaveLength(
       1
     );
-    expect(infoLines(log, 'type "sedona" in the "cameras" group')).toHaveLength(
+    expect(infoLines(log, 'type "mesa" in the "cameras" group')).toHaveLength(
       1
     );
   });
