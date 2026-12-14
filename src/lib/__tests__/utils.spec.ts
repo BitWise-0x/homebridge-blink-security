@@ -5,6 +5,8 @@ import {
   ExponentialBackoff,
   logSafe,
   streamHost,
+  homeKitName,
+  isHomeKitName,
 } from '../utils.js';
 
 describe('sleep', () => {
@@ -142,5 +144,65 @@ describe('streamHost', () => {
 
   it('names an unparseable URL without echoing it', () => {
     expect(streamHost('not a url SERIAL')).toBe('unparseable URL');
+  });
+});
+
+describe('homeKitName', () => {
+  it('keeps a name HomeKit accepts', () => {
+    expect(homeKitName("Blink Kid's Room (Front) - 2")).toBe(
+      "Blink Kid's Room (Front) - 2"
+    );
+  });
+
+  it('drops the plus from Blink 2K+ default names', () => {
+    expect(homeKitName('Blink Outdoor 2K+ - LXH8')).toBe(
+      'Blink Outdoor 2K - LXH8'
+    );
+    expect(isHomeKitName('Blink Outdoor 2K - LXH8')).toBe(true);
+  });
+
+  it('trims ends that are not a letter or number', () => {
+    expect(homeKitName('Garage 2K+')).toBe('Garage 2K');
+    expect(homeKitName('  Porch!  ')).toBe('Porch');
+  });
+
+  it('replaces emoji and keeps letters from any script', () => {
+    expect(homeKitName('Höhle 🎥 Cam')).toBe('Höhle Cam');
+  });
+
+  it('composes accents written as combining marks', () => {
+    expect(homeKitName('Ho\u0308hle')).toBe('H\u00f6hle');
+  });
+
+  it('keeps names that need combining marks', () => {
+    for (const name of [
+      'Blink กล้องหน้า',
+      'Blink नमस्ते',
+      'Blink שָׁלוֹם',
+      'Blink می\u200cخواهم',
+    ]) {
+      expect(homeKitName(name)).toBe(name);
+    }
+  });
+
+  it('drops emoji with their selectors, joiners and keycaps', () => {
+    expect(homeKitName('Blink Garage \u2600\ufe0f')).toBe('Blink Garage');
+    expect(homeKitName('Blink Heart \u2764\ufe0f Cam')).toBe('Blink Heart Cam');
+    expect(
+      homeKitName('Blink Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} Room')
+    ).toBe('Blink Family Room');
+    expect(homeKitName('Blink Cam 1\ufe0f\u20e3')).toBe('Blink Cam 1');
+  });
+
+  it('cleans a long run of symbols in linear time', () => {
+    const started = Date.now();
+    expect(homeKitName('a' + '!'.repeat(50000) + '+b')).toBe(
+      'a' + '!'.repeat(50000) + ' b'
+    );
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('falls back when nothing usable is left', () => {
+    expect(homeKitName('+++')).toBe('Blink');
   });
 });

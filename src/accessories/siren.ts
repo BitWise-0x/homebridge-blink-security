@@ -9,6 +9,7 @@ import type {
 import type { BlinkSiren } from '../devices/siren.js';
 import type { BlinkOptions } from '../lib/config.js';
 import { routineInfo } from '../lib/logInfo.js';
+import { repairCachedNames } from './names.js';
 
 export class SirenAccessory {
   private readonly accessory: PlatformAccessory;
@@ -36,6 +37,15 @@ export class SirenAccessory {
 
     if (existingAccessory) {
       this.accessory = existingAccessory;
+      if (
+        repairCachedNames(
+          existingAccessory,
+          `Blink ${siren.name}`,
+          this.Characteristic
+        )
+      ) {
+        log.debug(`${siren.name}: renamed cached names HomeKit rejects`);
+      }
     } else {
       this.accessory = new api.platformAccessory(`Blink ${siren.name}`, uuid);
     }

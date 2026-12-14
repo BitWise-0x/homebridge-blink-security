@@ -1,5 +1,6 @@
 import type { HomescreenSiren } from '../lib/api.js';
 import type { Blink } from './index.js';
+import { homeKitName } from '../lib/utils.js';
 
 export class BlinkSiren {
   readonly id: number;
@@ -29,7 +30,7 @@ export class BlinkSiren {
   }
 
   get name(): string {
-    return this._data.name;
+    return homeKitName(this._data.name);
   }
 
   get serial(): string | undefined {

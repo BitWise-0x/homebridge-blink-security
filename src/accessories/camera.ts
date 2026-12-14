@@ -12,6 +12,7 @@ import type {
 import type { BlinkCamera } from '../devices/camera.js';
 import type { BlinkOptions } from '../lib/config.js';
 import { routineInfo } from '../lib/logInfo.js';
+import { repairCachedNames } from './names.js';
 import {
   BlinkCameraDelegate,
   CONFIGURED_ACCESSORIES,
@@ -49,9 +50,14 @@ export class CameraAccessory {
 
     if (existingAccessory) {
       this.accessory = existingAccessory;
+      if (
+        repairCachedNames(existingAccessory, camera.name, this.Characteristic)
+      ) {
+        log.debug(`${camera.name}: renamed cached names HomeKit rejects`);
+      }
     } else {
       this.accessory = new api.platformAccessory(
-        `Blink ${camera.name}`,
+        camera.name,
         uuid,
         api.hap.Categories.CAMERA
       );

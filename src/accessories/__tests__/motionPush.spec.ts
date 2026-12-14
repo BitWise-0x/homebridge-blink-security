@@ -43,6 +43,7 @@ function makeAccessory(): PlatformAccessory {
   const services: FakeService[] = [];
   const accessory = {
     UUID: 'uuid-device',
+    displayName: 'Blink Device',
     context: {},
     services,
     getService: (key: unknown) =>

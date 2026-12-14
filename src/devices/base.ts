@@ -3,6 +3,7 @@ import type {
   HomescreenCamera,
   SyncModule,
 } from '../lib/api.js';
+import { homeKitName } from '../lib/utils.js';
 
 export type BlinkDeviceData = HomescreenNetwork | HomescreenCamera;
 
@@ -38,7 +39,7 @@ export class BlinkDevice {
   }
 
   get name(): string {
-    return `${this._prefix}${this.data?.name}`;
+    return homeKitName(`${this._prefix}${this.data?.name}`);
   }
 
   get serial(): string | undefined {
