@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.3.1-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.0...v2.3.1-beta.1) (2026-12-14)
+
+### Bug Fixes
+
+* **diagnostics:** recognize sonoran, dunlin and newer doorbell types ([226f243](https://github.com/BitWise-0x/homebridge-blink-security/commit/226f243ef42cdf4291af3b2ab8a6b3c27d93dc22)), closes [#141](https://github.com/BitWise-0x/homebridge-blink-security/issues/141)
+
 ## [2.3.0](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.2.1...v2.3.0) (2026-12-13)
 
 ### NEW! Features
