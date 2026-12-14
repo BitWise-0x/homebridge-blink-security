@@ -12,13 +12,19 @@ export function repairCachedNames(
   characteristic: typeof Characteristic
 ): boolean {
   let repaired = false;
-  if (
-    accessory.displayName !== displayName &&
-    (homeKitName(accessory.displayName) !== accessory.displayName ||
-      accessory.displayName === `Blink ${displayName}`)
-  ) {
-    accessory.updateDisplayName(displayName);
-    repaired = true;
+  const cachedName = accessory.displayName;
+  if (cachedName !== displayName) {
+    if (
+      homeKitName(cachedName) !== cachedName ||
+      cachedName === `Blink ${displayName}`
+    ) {
+      accessory.updateDisplayName(displayName);
+      repaired = true;
+    } else if (cachedName.startsWith('Blink Blink ')) {
+      // renamed in Blink since it was added: keep the old name, once prefixed
+      accessory.updateDisplayName(cachedName.slice('Blink '.length));
+      repaired = true;
+    }
   }
 
   for (const service of accessory.services) {

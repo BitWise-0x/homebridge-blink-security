@@ -91,6 +91,18 @@ describe('repairCachedNames', () => {
     expect(accessory.displayName).toBe('Blink Yard');
   });
 
+  it('drops the doubled prefix from a name changed in Blink since', () => {
+    const accessory = makeAccessory('Blink Blink Adhoc mini', []);
+    expect(
+      repairCachedNames(
+        accessory as unknown as PlatformAccessory,
+        'Blink Computer Desk',
+        characteristic
+      )
+    ).toBe(true);
+    expect(accessory.displayName).toBe('Blink Adhoc mini');
+  });
+
   it('composes a cached name stored in NFD', () => {
     const motion = new FakeService('Blink Ho\u0308hle Motion');
     const accessory = makeAccessory('Blink H\u00f6hle', [motion]);
