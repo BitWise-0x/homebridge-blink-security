@@ -53,7 +53,7 @@ export const STATUS_POLL = 20;
 export const ARMED_DELAY = 60;
 export const MOTION_TRIGGER_DECAY = 90;
 export const DOORBELL_DEVICE_TYPE = 'lotus';
-// lotus=Video Doorbell, tulip=Video Doorbell (2nd Gen), orchid=Battery
+// lotus=Video Doorbell, tulip=Battery Doorbell 2K+, orchid=Battery
 // Doorbell 2K+, freesia=Video Doorbell Wired 2K.
 const DOORBELL_DEVICE_TYPES: readonly string[] = [
   DOORBELL_DEVICE_TYPE,
