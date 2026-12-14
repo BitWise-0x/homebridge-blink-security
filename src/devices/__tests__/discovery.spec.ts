@@ -332,8 +332,33 @@ describe('Blink.refreshData device discovery', () => {
           updated_at: '2026-01-01T00:00:00Z',
           device_id: 99,
           network_id: 100,
-          device: 'orchid',
+          device: 'peony',
           source: 'button_press',
+          thumbnail: '',
+        },
+      ],
+    });
+    api.probeDoorbellConfig.mockResolvedValue({
+      id: 99,
+      network_id: 100,
+      name: 'Front Doorbell',
+    });
+
+    await blink.refreshData();
+    expect(blink.doorbells.has(99)).toBe(true);
+  });
+
+  it('discovers a tulip doorbell from media without a source', async () => {
+    const { blink, api } = makeBlink(makeHomescreen());
+    api.getMediaChange.mockResolvedValue({
+      media: [
+        {
+          id: 1,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          device_id: 99,
+          network_id: 100,
+          device: 'tulip',
           thumbnail: '',
         },
       ],
@@ -666,15 +691,14 @@ describe('Blink.refreshData device inventory', () => {
     const { blink, log } = makeBlink(
       makeHomescreen({
         cameras: [makeDevice(42, 'Yard', 'sedona')],
-        owls: [
-          makeDevice(7, 'Pan-Tilt', 'dunlin'),
-          makeDevice(8, 'B', 'dunlin'),
-        ],
+        owls: [makeDevice(7, 'A', 'kestrel'), makeDevice(8, 'B', 'kestrel')],
       })
     );
     await blink.refreshData();
     await blink.refreshData();
-    expect(infoLines(log, 'type "dunlin" in the "owls" group')).toHaveLength(1);
+    expect(infoLines(log, 'type "kestrel" in the "owls" group')).toHaveLength(
+      1
+    );
     expect(infoLines(log, 'type "sedona" in the "cameras" group')).toHaveLength(
       1
     );
@@ -687,8 +711,10 @@ describe('Blink.refreshData device inventory', () => {
           makeDevice(42, 'Closet', 'xt'),
           makeDevice(43, 'Yard', 'default'),
           { ...makeDevice(44, 'Old'), type: undefined },
+          makeDevice(45, 'Gate', 'sonoran'),
         ],
-        owls: [makeDevice(7, 'Desk', 'owl')],
+        owls: [makeDevice(7, 'Desk', 'owl'), makeDevice(8, 'Pan', 'dunlin')],
+        doorbells: [makeDevice(9, 'Front', 'tulip')],
       })
     );
     await blink.refreshData();

@@ -6,12 +6,19 @@ import type { LiveViewResponse } from '../lib/api.js';
 import { blinkReason } from '../lib/client.js';
 
 // Owl-family device codenames we have seen in the field (owl=Mini,
-// hawk=Mini 2, superior=Wired Floodlight, chickadee=Mini 2K+). This list is
-// DIAGNOSTIC ONLY and must never influence routing: Amazon assigns a new
-// bird codename per hardware revision, so matching on it breaks for every
-// new model (issues #40, #51). The authoritative signal is membership in
-// the homescreen `owls` array — see `isOwlDevice`.
-export const KNOWN_OWL_CODENAMES = ['owl', 'hawk', 'superior', 'chickadee'];
+// hawk=Mini 2, superior=Wired Floodlight, chickadee=Mini 2K+,
+// dunlin=Mini Pan-Tilt 2K+). This list is DIAGNOSTIC ONLY and must never
+// influence routing: Amazon assigns a new bird codename per hardware
+// revision, so matching on it breaks for every new model (issues #40, #51).
+// The authoritative signal is membership in the homescreen `owls` array —
+// see `isOwlDevice`.
+export const KNOWN_OWL_CODENAMES = [
+  'owl',
+  'hawk',
+  'superior',
+  'chickadee',
+  'dunlin',
+];
 
 export type CameraMotionCallback = (camera: BlinkCamera) => void;
 
