@@ -24,7 +24,6 @@ export interface BlinkSecurityConfig extends PlatformConfig {
   'camera-status-polling-seconds'?: number;
   'camera-motion-polling-seconds'?: number;
   logging?: 'quiet' | 'verbose' | 'debug';
-  'enable-startup-diagnostic'?: boolean;
   'enable-audio'?: boolean;
   'liveview-transcode'?: boolean;
   'audio-filter'?: string;
@@ -57,7 +56,6 @@ export interface BlinkOptions {
   statusPollingSeconds: number;
   motionPollingSeconds: number;
   verbose: boolean;
-  startupDiagnostic: boolean;
   enableAudio: boolean;
   liveViewTranscode: boolean;
   audioFilter: string;
@@ -90,7 +88,6 @@ export const DEFAULT_OPTIONS: BlinkOptions = {
   statusPollingSeconds: 20,
   motionPollingSeconds: 15,
   verbose: false,
-  startupDiagnostic: false,
   enableAudio: false,
   liveViewTranscode: false,
   audioFilter: '',
@@ -156,7 +153,6 @@ export function normalizeConfig(
   checkNumber('camera-thumbnail-refresh-seconds', 'snapshotSeconds');
   checkNumber('camera-status-polling-seconds', 'statusPollingSeconds');
   checkNumber('camera-motion-polling-seconds', 'motionPollingSeconds');
-  checkBoolean('enable-startup-diagnostic', 'startupDiagnostic');
   checkBoolean('enable-audio', 'enableAudio');
   checkBoolean('liveview-transcode', 'liveViewTranscode');
   checkBoolean('enable-push-notifications', 'pushNotifications');
