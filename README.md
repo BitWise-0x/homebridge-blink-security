@@ -2,7 +2,7 @@
 
 <h1>
   <a href="https://github.com/BitWise-0x/homebridge-blink-security">
-    <img align="center" src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/banner.svg" />
+    <img align="center" src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/banner.svg?v=2" />
   </a>
   <br />
   Homebridge Blink Security
