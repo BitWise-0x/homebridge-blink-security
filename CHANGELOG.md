@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.3.3-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.2...v2.3.3-beta.1) (2026-12-15)
+
+### Bug Fixes
+
+* **config:** remove enable-startup-diagnostic, which had no effect ([3f446fd](https://github.com/BitWise-0x/homebridge-blink-security/commit/3f446fdce5a69220f352c719e301f00a57b98848))
+
 ## [2.3.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.1...v2.3.2) (2026-12-14)
 
 ### Bug Fixes
