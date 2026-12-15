@@ -130,11 +130,6 @@
           { "title": "Debug", "enum": ["debug"] }
         ]
       },
-      "enable-startup-diagnostic": {
-        "title": "Enable Diagnostic Logging on startup",
-        "default": false,
-        "type": "boolean"
-      },
       "enable-audio": {
         "title": "Enable Audio in Live View",
         "default": false,
@@ -233,8 +228,7 @@
         "push-sign-in-callback",
         "audio-filter",
         "stream-address",
-        "logging",
-        "enable-startup-diagnostic"
+        "logging"
       ]
     }
   ]

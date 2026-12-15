@@ -36,7 +36,6 @@ describe('normalizeConfig', () => {
       expect(opts.statusPollingSeconds).toBe(20);
       expect(opts.motionPollingSeconds).toBe(15);
       expect(opts.verbose).toBe(false);
-      expect(opts.startupDiagnostic).toBe(false);
       expect(opts.hideRoutineLogs).toBe(false);
     });
   });
@@ -334,13 +333,6 @@ describe('normalizeConfig', () => {
         makeConfig({ 'camera-motion-polling-seconds': 45 })
       );
       expect(opts.motionPollingSeconds).toBe(45);
-    });
-
-    it('maps enable-startup-diagnostic to startupDiagnostic', () => {
-      const opts = normalizeConfig(
-        makeConfig({ 'enable-startup-diagnostic': true })
-      );
-      expect(opts.startupDiagnostic).toBe(true);
     });
 
     it('maps enable-audio to enableAudio', () => {
