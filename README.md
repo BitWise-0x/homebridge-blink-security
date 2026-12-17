@@ -25,7 +25,7 @@ The most comprehensive <a href="https://homebridge.io">Homebridge</a> plugin for
 </span>
 <br><br>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/homebridge-status.webp?v=3" width="900" alt="Homebridge status page with the HomeKit pairing code and Blink Security log lines streaming" />
+  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/homebridge-status.webp?v=4" width="900" alt="Homebridge log with Blink Security doorbell presses arriving by push" />
 </p>
 
 ---
@@ -153,11 +153,11 @@ graph TD
 3. Configure your Blink credentials through the settings panel.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot1.png?v=2" width="400" alt="Blink Security plugin settings in the Homebridge UI" />
+  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot1.png?v=3" width="400" alt="Blink Security plugin settings in the Homebridge UI" />
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot3.png?v=2" alt="Homebridge log showing the push sign-in and a doorbell press delivered by push" />
+  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot3.png?v=3" alt="Homebridge log showing doorbell presses delivered by push" />
 </p>
 
 ### Manual
@@ -369,7 +369,7 @@ Look for `Blink push notifications connected` after the last start. If the log s
 
 ### Live View refused by Blink
 
-The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. The Blink Mini Pan-Tilt 2K+ always gets `Mini is offline` (code 1929); no request it accepts is known yet. For other cameras, check that the camera is online in the Blink app.
+The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. The Blink Mini Pan-Tilt 2K+ always gets `Mini is offline` (code 1929). It streams over WebRTC, which the plugin does not support yet (in the works). For other cameras, check that the camera is online in the Blink app.
 
 ### Log says a device type is not in the known list
 
