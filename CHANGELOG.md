@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.0-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.3...v2.4.0-beta.1) (2026-12-17)
+
+### NEW! Features
+
+* **streaming:** enable one-way audio for XT/XT2 RTSP cameras ([1c4e277](https://github.com/BitWise-0x/homebridge-blink-security/commit/1c4e2773ec000c8c11b2900042050f373d2b407c))
+
 ## [2.3.3](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.3.2...v2.3.3) (2026-12-15)
 
 ### Bug Fixes
