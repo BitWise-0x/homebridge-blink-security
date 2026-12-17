@@ -102,6 +102,15 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private sessionInfoCache = new Map<string, SessionInfo>();
   private outputErrorSessions = new Set<string>();
   private audioDisabledSessions = new Set<string>();
+  private noAudioStreamSessions = new Set<string>();
+  // Camera-level, not per session: an MPEG-TS that carries no audio PID fails
+  // the same way on every live view, so once seen we stop mapping audio for
+  // this camera and spare each later session a failed spawn plus a second
+  // Blink liveview command. Held for a window rather than for good, so a
+  // camera that gains audio (Audio Streaming re-enabled in the Blink app) is
+  // re-probed without a Homebridge restart.
+  private noAudioUntil = 0;
+  private static readonly NO_AUDIO_HOLD_MS = 10 * 60 * 1000;
   private lastForcedRefresh = 0;
   // Set by shutdown(). Async stream paths check it after every suspension
   // point so a retry parked in a sleep cannot resurrect ffmpeg children or
@@ -361,16 +370,17 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     const ffmpegArgs: string[] = [];
 
-    // IMMI streams have audio; RTSP XT streams are video-only; static fallback has none.
-    // Audio output is opt-in via config because some camera privacy settings send
-    // malformed audio metadata (0 channels) that stalls the ffmpeg pipeline.
-    // A session that previously hit 0-channel audio is marked as audio-disabled
-    // and stays that way for the rest of the session.
+    // IMMI and RTSP XT streams both carry audio inside the MPEG-TS; the static
+    // fallback has none. Audio output is opt-in via config because some camera
+    // privacy settings send malformed audio metadata (0 channels) that stalls
+    // the ffmpeg pipeline, and some XT units have no microphone at all. A
+    // session that hit 0-channel audio is marked audio-disabled for its own
+    // duration; a camera whose TS has no audio stream is marked for good.
     const hasAudio =
       this.audioEnabled &&
       !this.audioDisabledSessions.has(sessionID) &&
-      !!rtspProxy?.proxyServer &&
-      !rtspProxy?.isRtsp;
+      Date.now() >= this.noAudioUntil &&
+      !!rtspProxy?.proxyServer;
 
     if (rtspProxy?.isImmi && rtspProxy.proxyServer) {
       // IMMI protocol — MPEG-TS input from local tunnel
@@ -536,7 +546,12 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       const audioSRTP = sessionInfo.audioSRTP.toString('base64');
       const audioPort = sessionInfo.audioPort;
 
-      ffmpegArgs.push('-map', '0:a:0?');
+      // -vn guards the optional audio map: when 0:a:0? matches nothing (a TS
+      // with no audio PID), ffmpeg would otherwise back-fill this output with
+      // the video stream, try to re-encode it as audio, and kill the whole
+      // process. With -vn the output has no stream and ffmpeg fails at init
+      // with "does not contain any stream", which startStream detects.
+      ffmpegArgs.push('-map', '0:a:0?', '-vn', '-sn', '-dn');
 
       // Optional user-supplied ffmpeg audio filtergraph (e.g. a volume
       // boost). Applied before the encoder so aac_eld output is unchanged.
@@ -637,7 +652,17 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     ffmpegVideo.stderr?.on('data', (data: Buffer) => {
       const msg = String(data).trim();
       this.log.debug(`${this.blinkCamera.name} - ffmpeg: ${msg}`);
-      if (msg.includes('bind failed') || msg.includes('Error opening output')) {
+      // A TS with no audio PID leaves the -vn audio output with no stream, so
+      // ffmpeg aborts at init with "does not contain any stream" (and an
+      // accompanying "Error opening output"). This is not a bind failure: it
+      // means this camera has no audio, so recover video-only and remember it.
+      // Checked before the bind-failure branch so that line is not misread.
+      if (hasAudio && msg.includes('does not contain any stream')) {
+        this.noAudioStreamSessions.add(sessionID);
+      } else if (
+        msg.includes('bind failed') ||
+        msg.includes('Error opening output')
+      ) {
         this.outputErrorSessions.add(sessionID);
       }
       if (
@@ -664,13 +689,37 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       );
     });
 
-    ffmpegVideo.on('exit', (code, signal) => {
+    // 'close' rather than 'exit': it fires after stderr has drained, so the
+    // no-audio and output-error flags the stderr handler sets are in place
+    // before this decides. 'exit' can fire before the final stderr chunk.
+    ffmpegVideo.on('close', (code, signal) => {
       const timeout = this.streamTimeouts.get(sessionID);
       if (timeout) {
         clearTimeout(timeout);
         this.streamTimeouts.delete(sessionID);
       }
       this.log.debug(`${this.blinkCamera.name} - ffmpeg ${signal}`);
+
+      // No audio PID in the stream: ffmpeg aborted at init. Re-run the live
+      // view video-only, via retryStream so a fresh Blink liveview URL and
+      // proxy are opened (killing this ffmpeg has already closed the proxy's
+      // upstream). Does not consume a retry slot, and the camera-level flag
+      // keeps every later session from mapping audio and hitting this again.
+      if (this.noAudioStreamSessions.has(sessionID)) {
+        this.noAudioStreamSessions.delete(sessionID);
+        this.outputErrorSessions.delete(sessionID);
+        this.noAudioUntil = Date.now() + BlinkCameraDelegate.NO_AUDIO_HOLD_MS;
+        this.log.warn(
+          `${this.blinkCamera.name} - No audio stream, restarting Live View without audio.`
+        );
+        this.retryStream(sessionID, video, audio).catch(err =>
+          this.log.error(
+            `${this.blinkCamera.name} - No-audio restart failed: ${err}`
+          )
+        );
+        return;
+      }
+
       if (code !== null && code !== 255) {
         const retries = this.streamRetries.get(sessionID) ?? 0;
         const isOutputError = this.outputErrorSessions.has(sessionID);
@@ -706,6 +755,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
    * Used when the camera sends 0-channel audio metadata (audio disabled in
    * Blink privacy settings), which would otherwise stall the encoder and
    * block video delivery to HomeKit.
+   *
+   * Only the IMMI path can restart in place: it feeds ffmpeg from a live
+   * stdin pipe that survives the ffmpeg swap. On the RTSP path, killing ffmpeg
+   * closes the proxy's upstream TLS, so recovery needs a fresh liveview and
+   * proxy, which is what retryStream does.
    */
   private async restartWithoutAudio(
     sessionID: string,
@@ -713,6 +767,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     audio: AudioInfo
   ): Promise<void> {
     this.audioDisabledSessions.add(sessionID);
+
+    if (this.proxySessions.get(sessionID)?.isRtsp) {
+      await this.retryStream(sessionID, video, audio);
+      return;
+    }
 
     // Unpipe the IMMI stripper from the old ffmpeg stdin so it's ready to
     // feed the replacement ffmpeg. Then kill the stalled ffmpeg — its exit
@@ -762,6 +821,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.sessionInfoCache.delete(sessionID);
     this.outputErrorSessions.delete(sessionID);
     this.audioDisabledSessions.delete(sessionID);
+    this.noAudioStreamSessions.delete(sessionID);
     const startTime = this.streamStartTimes.get(sessionID);
     const elapsed = startTime
       ? ((Date.now() - startTime) / 1000).toFixed(1)
@@ -871,6 +931,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.sessionInfoCache.clear();
     this.outputErrorSessions.clear();
     this.audioDisabledSessions.clear();
+    this.noAudioStreamSessions.clear();
   }
 
   private async retryStream(

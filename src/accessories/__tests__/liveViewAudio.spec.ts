@@ -1,0 +1,295 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'events';
+import { PassThrough, Writable } from 'stream';
+
+const spawned = vi.hoisted(
+  () =>
+    ({
+      calls: [] as { args: string[]; child: FakeChild }[],
+    }) as { calls: { args: string[]; child: FakeChild }[] }
+);
+
+class FakeChild extends EventEmitter {
+  stderr = new EventEmitter();
+  // A real Writable so the IMMI path's dataStream.pipe(child.stdin) works.
+  stdin = new Writable({ write: (_c, _e, cb) => cb() });
+
+  killed = false;
+
+  kill = vi.fn(() => {
+    this.killed = true;
+    return true;
+  });
+}
+
+vi.mock('child_process', () => ({
+  spawn: vi.fn((_cmd: string, args: string[]) => {
+    const child = new FakeChild();
+    spawned.calls.push({ args, child });
+    return child;
+  }),
+}));
+
+vi.mock('@homebridge/camera-utils', () => ({
+  getDefaultIpAddress: vi.fn(),
+  reservePorts: vi.fn().mockResolvedValue([50000]),
+}));
+
+vi.mock('../../lib/utils.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/utils.js')>()),
+  sleep: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { BlinkCameraDelegate } from '../cameraDelegate.js';
+import type { BlinkCamera } from '../../devices/camera.js';
+import type { HAP, Logger } from 'homebridge';
+
+interface Internals {
+  proxySessions: Map<
+    string,
+    {
+      isRtsp?: boolean;
+      isImmi?: boolean;
+      listenPort?: number;
+      proxyServer?: unknown;
+    }
+  >;
+  pendingSessions: Map<string, unknown>;
+  sessionInfoCache: Map<string, unknown>;
+  ongoingSessions: Map<string, FakeChild>;
+  audioDisabledSessions: Set<string>;
+  noAudioStreamSessions: Set<string>;
+  noAudioUntil: number;
+  startStream: (id: string, v: unknown, a: unknown) => Promise<void>;
+  retryStream: ReturnType<typeof vi.fn>;
+  controller?: { forceStopStreamingSession: ReturnType<typeof vi.fn> };
+}
+
+const hap = {
+  SRTPCryptoSuites: { AES_CM_128_HMAC_SHA1_80: 0 },
+} as unknown as HAP;
+
+const VIDEO = {
+  width: 640,
+  height: 360,
+  fps: 30,
+  max_bit_rate: 132,
+  mtu: 1378,
+  pt: 99,
+};
+const AUDIO = { sample_rate: 16, max_bit_rate: 24, channel: 1, pt: 110 };
+
+function sessionInfo() {
+  return {
+    address: '10.0.1.27',
+    videoPort: 54182,
+    videoCryptoSuite: 1, // not AES_CM_128 -> plain rtp, keeps args short
+    videoSRTP: Buffer.alloc(30),
+    videoSSRC: 1,
+    audioPort: 54184,
+    audioCryptoSuite: 1,
+    audioSRTP: Buffer.alloc(30),
+    audioSSRC: 2,
+  };
+}
+
+function makeDelegate(audioEnabled: boolean) {
+  const camera = { name: 'Closet' } as unknown as BlinkCamera;
+  const log = {
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+  } as unknown as Logger;
+  const delegate = new BlinkCameraDelegate(
+    camera,
+    log,
+    hap,
+    true,
+    audioEnabled,
+    true
+  );
+  const internals = delegate as unknown as Internals;
+  internals.controller = { forceStopStreamingSession: vi.fn() };
+  internals.retryStream = vi.fn().mockResolvedValue(undefined);
+  return { internals, log };
+}
+
+function primeRtspSession(internals: Internals, id = 's1') {
+  internals.pendingSessions.set(id, sessionInfo());
+  internals.proxySessions.set(id, {
+    isRtsp: true,
+    listenPort: 11137,
+    proxyServer: { stop: vi.fn().mockResolvedValue(undefined) },
+  });
+}
+
+function primeImmiSession(internals: Internals, id = 's1') {
+  internals.pendingSessions.set(id, sessionInfo());
+  internals.proxySessions.set(id, {
+    isImmi: true,
+    proxyServer: {
+      isAlive: true,
+      dataStream: new PassThrough(),
+      stop: vi.fn().mockResolvedValue(undefined),
+    },
+  });
+}
+
+describe('RTSP live view audio', () => {
+  beforeEach(() => {
+    spawned.calls = [];
+  });
+
+  it('maps and guards the audio output when audio is enabled', async () => {
+    const { internals } = makeDelegate(true);
+    primeRtspSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const args = spawned.calls[0].args.join(' ');
+    expect(args).toContain('tcp://localhost:11137');
+    // audio mapped, and guarded with -vn so a missing PID can't back-fill video
+    expect(args).toContain('-map 0:a:0? -vn -sn -dn');
+    expect(args).toContain('libfdk_aac');
+    expect(args).toContain('aac_eld');
+  });
+
+  it('omits audio when audio is disabled', async () => {
+    const { internals } = makeDelegate(false);
+    primeRtspSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const args = spawned.calls[0].args.join(' ');
+    expect(args).not.toContain('0:a:0?');
+    expect(args).not.toContain('libfdk_aac');
+  });
+
+  it('recovers video-only when the stream has no audio PID', async () => {
+    const { internals, log } = makeDelegate(true);
+    primeRtspSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { child } = spawned.calls[0];
+
+    // ffmpeg aborts at init: the -vn audio output has no stream.
+    child.stderr.emit(
+      'data',
+      Buffer.from(
+        '[out#1/rtp] Output file does not contain any stream\n' +
+          'Error opening output file rtp://10.0.1.27:54184.'
+      )
+    );
+    child.emit('close', 234, null);
+
+    expect(internals.noAudioUntil).toBeGreaterThan(Date.now());
+    expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('No audio stream')
+    );
+  });
+
+  it('decides on close even when exit fires before the stderr chunk', async () => {
+    const { internals } = makeDelegate(true);
+    primeRtspSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { child } = spawned.calls[0];
+
+    // Worst-case ordering: exit before the final stderr chunk, then close.
+    child.emit('exit', 234, null);
+    child.stderr.emit(
+      'data',
+      Buffer.from('[out#1/rtp] Output file does not contain any stream')
+    );
+    child.emit('close', 234, null);
+
+    expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+
+  it('skips audio for later sessions while the no-audio hold is active', async () => {
+    const { internals } = makeDelegate(true);
+    internals.noAudioUntil = Date.now() + 60_000;
+    primeRtspSession(internals, 's2');
+
+    await internals.startStream('s2', VIDEO, AUDIO);
+
+    const args = spawned.calls[0].args.join(' ');
+    expect(args).not.toContain('0:a:0?');
+  });
+
+  it('retries 0-channel audio video-only without forceStop', async () => {
+    const { internals } = makeDelegate(true);
+    primeRtspSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { child } = spawned.calls[0];
+
+    child.stderr.emit(
+      'data',
+      Buffer.from('Stream #0:1: Audio: aac, 0 channels')
+    );
+    // restartWithoutAudio runs on the microtask queue from the stderr handler.
+    await Promise.resolve();
+
+    expect(internals.audioDisabledSessions.has('s1')).toBe(true);
+    // RTSP 0-channel recovers via retryStream (fresh liveview + proxy), not the
+    // IMMI in-place restart, so no second ffmpeg is spawned here.
+    expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO);
+    expect(spawned.calls).toHaveLength(1);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+});
+
+describe('IMMI live view audio', () => {
+  beforeEach(() => {
+    spawned.calls = [];
+  });
+
+  it('maps and guards audio over the stdin pipe', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const args = spawned.calls[0].args.join(' ');
+    expect(args).toContain('pipe:0');
+    expect(args).toContain('-map 0:a:0? -vn -sn -dn');
+    expect(args).toContain('libfdk_aac');
+  });
+
+  it('restarts 0-channel audio in place without retryStream', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { child } = spawned.calls[0];
+
+    child.stderr.emit(
+      'data',
+      Buffer.from('Stream #0:1: Audio: aac, 0 channels')
+    );
+    // restartWithoutAudio re-enters the real startStream (startStream is not
+    // mocked here), so a second ffmpeg is spawned from the same live tunnel.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(internals.audioDisabledSessions.has('s1')).toBe(true);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(spawned.calls.length).toBe(2);
+    // The in-place restart drops audio: the second ffmpeg is video-only.
+    expect(spawned.calls[1].args.join(' ')).not.toContain('0:a:0?');
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+});
