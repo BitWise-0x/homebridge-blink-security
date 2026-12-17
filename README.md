@@ -369,7 +369,7 @@ Look for `Blink push notifications connected` after the last start. If the log s
 
 ### Live View refused by Blink
 
-The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. The Blink Mini Pan-Tilt 2K+ always gets `Mini is offline` (code 1929); no request it accepts is known yet. For other cameras, check that the camera is online in the Blink app.
+The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. The Blink Mini Pan-Tilt 2K+ always gets `Mini is offline` (code 1929). It streams over WebRTC, which the plugin does not support yet (in the works). For other cameras, check that the camera is online in the Blink app.
 
 ### Log says a device type is not in the known list
 
