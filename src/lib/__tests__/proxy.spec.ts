@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
+import net from 'net';
 
 class FakeTlsSocket extends EventEmitter {
   destroyed = false;
@@ -23,7 +24,7 @@ vi.mock('tls', () => ({
   },
 }));
 
-import { RtspToH264Proxy } from '../proxy.js';
+import { RtspToH264Proxy, patOffset } from '../proxy.js';
 
 describe('RtspToH264Proxy failed start', () => {
   beforeEach(() => {
@@ -65,5 +66,173 @@ describe('RtspToH264Proxy failed start', () => {
     await proxy.stop();
 
     expect((sockets.last as FakeTlsSocket).destroy).toHaveBeenCalledOnce();
+  });
+});
+
+function tsPacket(pid: number, start = false): Buffer {
+  const p = Buffer.alloc(188, 0xff);
+  p[0] = 0x47;
+  p[1] = (start ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+  p[2] = pid & 0xff;
+  p[3] = 0x10;
+  return p;
+}
+
+function interleaved(...packets: Buffer[]): Buffer {
+  const rtp = Buffer.concat([
+    Buffer.from([0x80, 33, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]),
+    ...packets,
+  ]);
+  const head = Buffer.from([0x24, 0, 0, 0]);
+  head.writeUInt16BE(rtp.length, 2);
+  return Buffer.concat([head, rtp]);
+}
+
+interface HoldInternals {
+  _consumeRtpFrames: (buf: Buffer, n: number, client?: unknown) => unknown;
+  _flushHeld: (socket: { write: (b: Buffer) => void }) => void;
+}
+
+describe('patOffset', () => {
+  it('finds a PAT packet after other packets', () => {
+    expect(patOffset(Buffer.concat([tsPacket(256), tsPacket(0, true)]))).toBe(
+      188
+    );
+  });
+
+  it('ignores a PID 0 continuation and other PIDs', () => {
+    expect(patOffset(Buffer.concat([tsPacket(0), tsPacket(256, true)]))).toBe(
+      -1
+    );
+  });
+});
+
+describe('RtspToH264Proxy pre-connect hold', () => {
+  function heldAfter(frames: Buffer[]): Buffer {
+    const proxy = new RtspToH264Proxy(0, 'host', '/p', '127.0.0.1', 443);
+    const internals = proxy as unknown as HoldInternals;
+    for (const f of frames) internals._consumeRtpFrames(f, 0, undefined);
+    const written: Buffer[] = [];
+    internals._flushHeld({ write: b => written.push(b) });
+    return Buffer.concat(written);
+  }
+
+  it('hands ffmpeg the stream from the latest PAT', () => {
+    const out = heldAfter([
+      interleaved(tsPacket(256)),
+      interleaved(tsPacket(0, true), tsPacket(4095, true)),
+      interleaved(tsPacket(256, true)),
+      interleaved(tsPacket(256), tsPacket(0, true)),
+      interleaved(tsPacket(4095, true)),
+    ]);
+    expect(patOffset(out)).toBe(0);
+    expect(out.length).toBe(2 * 188);
+  });
+
+  it('holds nothing before the first PAT', () => {
+    expect(
+      heldAfter([interleaved(tsPacket(256)), interleaved(tsPacket(257))]).length
+    ).toBe(0);
+  });
+});
+
+function rtspResponses(): Buffer {
+  const sdp =
+    'v=0\r\nm=video 0 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\na=control:trackID=1\r\n';
+  const ok = (cseq: number, body = '') =>
+    `RTSP/1.0 200 OK\r\nCSeq: ${cseq}\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+  return Buffer.from(ok(1) + ok(2, sdp) + ok(3) + ok(4));
+}
+
+async function negotiated(frames: Buffer[]) {
+  const proxy = new RtspToH264Proxy(0, 'relay.example', '/stream', '127.0.0.1');
+  const started = proxy.start();
+  await new Promise(r => setTimeout(r, 0));
+  const tlsSocket = sockets.last as FakeTlsSocket;
+  tlsSocket.emit('data', Buffer.concat([rtspResponses(), ...frames]));
+  await started;
+  const port = (
+    (
+      proxy as unknown as { _server: net.Server }
+    )._server.address() as net.AddressInfo
+  ).port;
+  return { proxy, tlsSocket, port };
+}
+
+function readFrom(port: number) {
+  const chunks: Buffer[] = [];
+  const client = net.connect(port, '127.0.0.1');
+  client.on('data', d => chunks.push(d));
+  const ended = new Promise<void>(r => client.on('end', () => r()));
+  const connected = new Promise<void>(r => client.on('connect', () => r()));
+  return { client, chunks, ended, connected };
+}
+
+describe('RtspToH264Proxy connect flush', () => {
+  it('sends ffmpeg the held stream from the PAT, then live data, in order', async () => {
+    const { proxy, tlsSocket, port } = await negotiated([
+      interleaved(tsPacket(256)),
+      interleaved(tsPacket(0, true), tsPacket(4095, true)),
+      interleaved(tsPacket(256, true)),
+    ]);
+    const reader = readFrom(port);
+    await reader.connected;
+    await new Promise(r => setTimeout(r, 20));
+    tlsSocket.emit('data', interleaved(tsPacket(257, true)));
+    await new Promise(r => setTimeout(r, 20));
+
+    const out = Buffer.concat(reader.chunks);
+    const pids = [];
+    for (let o = 0; o + 188 <= out.length; o += 188) {
+      pids.push(((out[o + 1] & 0x1f) << 8) | out[o + 2]);
+    }
+    expect(pids).toEqual([0, 4095, 256, 257]);
+    reader.client.destroy();
+    await proxy.stop();
+  });
+
+  it('ends the ffmpeg socket after the hold when upstream has closed', async () => {
+    const { proxy, tlsSocket, port } = await negotiated([
+      interleaved(tsPacket(0, true)),
+    ]);
+    tlsSocket.destroyed = true;
+    const reader = readFrom(port);
+    await reader.ended;
+
+    expect(Buffer.concat(reader.chunks).length).toBe(188);
+    await proxy.stop();
+  });
+});
+
+describe('RtspToH264Proxy hold limits', () => {
+  function fresh() {
+    const proxy = new RtspToH264Proxy(0, 'host', '/p', '127.0.0.1', 443);
+    return { proxy, internals: proxy as unknown as HoldInternals };
+  }
+
+  function flushed(internals: HoldInternals): number {
+    let n = 0;
+    internals._flushHeld({ write: b => (n += b.length) });
+    return n;
+  }
+
+  it('drops the hold when it outgrows the cap without a new PAT', () => {
+    const { internals } = fresh();
+    internals._consumeRtpFrames(interleaved(tsPacket(0, true)), 0, undefined);
+    const big = interleaved(
+      ...Array.from({ length: 348 }, () => tsPacket(256))
+    );
+    for (let i = 0; i < 130; i++)
+      internals._consumeRtpFrames(big, 0, undefined);
+
+    expect(flushed(internals)).toBe(0);
+  });
+
+  it('clears the hold on stop', async () => {
+    const { proxy, internals } = fresh();
+    internals._consumeRtpFrames(interleaved(tsPacket(0, true)), 0, undefined);
+    await proxy.stop();
+
+    expect(flushed(internals)).toBe(0);
   });
 });

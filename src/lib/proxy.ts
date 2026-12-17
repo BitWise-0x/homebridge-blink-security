@@ -38,6 +38,25 @@ function extractTrackUrl(sdp: string, baseUri: string): string {
   return baseUri;
 }
 
+const TS_PACKET = 188;
+
+/**
+ * Offset of the first PAT packet (PID 0, payload unit start) in an RTP MP2T
+ * payload, which carries whole 188-byte TS packets (RFC 2250), or -1.
+ */
+export function patOffset(payload: Buffer): number {
+  for (let o = 0; o + TS_PACKET <= payload.length; o += TS_PACKET) {
+    if (
+      payload[o] === 0x47 &&
+      (payload[o + 1] & 0x40) !== 0 &&
+      (((payload[o + 1] & 0x1f) << 8) | payload[o + 2]) === 0
+    ) {
+      return o;
+    }
+  }
+  return -1;
+}
+
 /**
  * RTSP-to-MPEGTS proxy for Blink XT cameras.
  *
@@ -55,6 +74,13 @@ export class RtspToH264Proxy {
   private _server?: net.Server;
   private _tcpSocket?: net.Socket;
   private _tlsSocket?: tls.TLSSocket;
+  // MPEG-TS received before ffmpeg connects, kept from the latest PAT. Blink
+  // sends the PAT/PMT only at keyframes (every 3-5 s), so an ffmpeg that joins
+  // mid-GOP can exhaust its probe before the stream tables arrive and misread
+  // the streams.
+  private _held: Buffer[] = [];
+  private _heldBytes = 0;
+  private static readonly MAX_HELD_BYTES = 8 * 1024 * 1024;
 
   constructor(
     listenPort: number,
@@ -260,8 +286,13 @@ export class RtspToH264Proxy {
       this._tcpSocket = socket;
       tcpClient = socket;
       this._log?.debug(
-        `RTSP MPEGTS ffmpeg client connected on port ${this._listenPort}`
+        `RTSP MPEGTS ffmpeg client connected on port ${this._listenPort} (${this._heldBytes} bytes held)`
       );
+      this._flushHeld(socket);
+      // Upstream already closed: nothing more will arrive after the hold.
+      if (tlsSocket.destroyed) {
+        socket.end();
+      }
 
       // Flush any data accumulated before ffmpeg connected
       if (buf.length > 0) {
@@ -338,6 +369,8 @@ export class RtspToH264Proxy {
             const payload = rtp.subarray(headerLen, end);
             if (client && !client.destroyed) {
               client.write(payload);
+            } else if (!client) {
+              this._hold(payload);
             }
           }
           frameCount++;
@@ -356,6 +389,38 @@ export class RtspToH264Proxy {
     }
 
     return { remaining: buf, frameCount };
+  }
+
+  /** Keep pre-connect TS payload, restarting the hold at each PAT. */
+  private _hold(payload: Buffer): void {
+    const pat = patOffset(payload);
+    if (pat >= 0) {
+      this._held = [payload.subarray(pat)];
+      this._heldBytes = payload.length - pat;
+      return;
+    }
+    // Nothing before the first PAT is decodable.
+    if (this._held.length === 0) {
+      return;
+    }
+    if (this._heldBytes + payload.length > RtspToH264Proxy.MAX_HELD_BYTES) {
+      this._log?.debug(
+        `RTSP hold over ${RtspToH264Proxy.MAX_HELD_BYTES} bytes without a PAT, dropped`
+      );
+      this._held = [];
+      this._heldBytes = 0;
+      return;
+    }
+    this._held.push(payload);
+    this._heldBytes += payload.length;
+  }
+
+  private _flushHeld(socket: net.Socket): void {
+    for (const chunk of this._held) {
+      socket.write(chunk);
+    }
+    this._held = [];
+    this._heldBytes = 0;
   }
 
   private _rtpHeaderLen(pkt: Buffer): number {
@@ -399,6 +464,8 @@ export class RtspToH264Proxy {
   }
 
   async stop(): Promise<void> {
+    this._held = [];
+    this._heldBytes = 0;
     if (this._tcpSocket) {
       try {
         this._tcpSocket.end();
