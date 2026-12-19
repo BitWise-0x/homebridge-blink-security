@@ -392,6 +392,66 @@ describe('ffmpeg exit on an IMMI stream', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('asks Blink for a new stream when the relay ends it before video', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const child = spawned.calls[0].child;
+    child.stderr.emit('data', Buffer.from("Stream map '' matches no streams."));
+    child.stderr.emit(
+      'data',
+      Buffer.from('Error opening output files: Invalid argument')
+    );
+    child.emit('close', 234, null);
+    expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+
+  it('stops a stream ffmpeg rejects for any other reason', async () => {
+    const { internals, log } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    spawned.calls[0].child.emit('close', 234, null);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).toHaveBeenCalledWith('s1');
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringContaining('code: 234')
+    );
+  });
+
+  it('stops a stream that keeps ending before video', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    internals.streamRetries.set('s1', 2);
+
+    const child = spawned.calls[0].child;
+    child.stderr.emit('data', Buffer.from("Stream map '' matches no streams."));
+    child.emit('close', 234, null);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).toHaveBeenCalledWith('s1');
+  });
+
+  it('forgets a missing video stream once that ffmpeg has closed', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const child = spawned.calls[0].child;
+    child.stderr.emit('data', Buffer.from("Stream map '' matches no streams."));
+    child.emit('close', null, 'SIGKILL');
+    child.emit('close', 234, null);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+  });
+
   it('takes no second retry slot while a retry is already running', async () => {
     const { internals } = makeDelegate(true);
     primeImmiSession(internals);

@@ -115,6 +115,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private outputErrorSessions = new Set<string>();
   private audioDisabledSessions = new Set<string>();
   private noAudioStreamSessions = new Set<string>();
+  private noVideoStreamSessions = new Set<string>();
   // Camera-level, not per session: an MPEG-TS that carries no audio PID fails
   // the same way on every live view, so once seen we stop mapping audio for
   // this camera and spare each later session a failed spawn plus a second
@@ -741,6 +742,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       // Checked before the bind-failure branch so that line is not misread.
       if (hasAudio && msg.includes('does not contain any stream')) {
         this.noAudioStreamSessions.add(sessionID);
+      } else if (msg.includes('matches no streams')) {
+        // The input ended before ffmpeg found its video stream.
+        this.noVideoStreamSessions.add(sessionID);
       } else if (
         msg.includes('bind failed') ||
         msg.includes('Error opening output')
@@ -781,6 +785,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         this.streamTimeouts.delete(sessionID);
       }
       this.log.debug(`${this.blinkCamera.name} - ffmpeg ${signal}`);
+      const noVideo = this.noVideoStreamSessions.delete(sessionID);
 
       // No audio PID in the stream: ffmpeg aborted at init. Re-run the live
       // view video-only, via retryStream so a fresh Blink liveview URL and
@@ -815,9 +820,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         const isOutputError = this.outputErrorSessions.has(sessionID);
         this.outputErrorSessions.delete(sessionID);
         const isRetryable =
-          BlinkCameraDelegate.RETRYABLE_FFMPEG_CODES.has(code) &&
           retries < BlinkCameraDelegate.MAX_STREAM_RETRIES &&
-          !isOutputError;
+          (noVideo ||
+            (BlinkCameraDelegate.RETRYABLE_FFMPEG_CODES.has(code) &&
+              !isOutputError));
 
         if (isRetryable) {
           this.streamRetries.set(sessionID, retries + 1);
@@ -933,6 +939,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.outputErrorSessions.delete(sessionID);
     this.audioDisabledSessions.delete(sessionID);
     this.noAudioStreamSessions.delete(sessionID);
+    this.noVideoStreamSessions.delete(sessionID);
     const startTime = this.streamStartTimes.get(sessionID);
     const elapsed = startTime
       ? ((Date.now() - startTime) / 1000).toFixed(1)
@@ -1048,6 +1055,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.outputErrorSessions.clear();
     this.audioDisabledSessions.clear();
     this.noAudioStreamSessions.clear();
+    this.noVideoStreamSessions.clear();
   }
 
   private async retryStream(
