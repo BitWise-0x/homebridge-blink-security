@@ -293,3 +293,131 @@ describe('IMMI live view audio', () => {
     ).not.toHaveBeenCalled();
   });
 });
+
+describe('IMMI tunnel closed before the stream starts', () => {
+  beforeEach(() => {
+    spawned.calls = [];
+  });
+
+  function primeClosedTunnel(internals: Internals) {
+    primeImmiSession(internals);
+    (
+      internals.proxySessions.get('s1')!.proxyServer as { isAlive: boolean }
+    ).isAlive = false;
+  }
+
+  it('asks Blink for a new stream, then gives up after the retries', async () => {
+    const { internals } = makeDelegate(true);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      primeClosedTunnel(internals);
+      await internals.startStream('s1', VIDEO, AUDIO);
+      expect(internals.retryStream).toHaveBeenCalledTimes(attempt);
+      expect(internals.sessionInfoCache.has('s1')).toBe(true);
+    }
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+
+    primeClosedTunnel(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    expect(internals.retryStream).toHaveBeenCalledTimes(2);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).toHaveBeenCalledWith('s1');
+  });
+
+  it('stops retrying a tunnel that keeps closing under ffmpeg', async () => {
+    const { internals } = makeDelegate(true);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      primeImmiSession(internals);
+      await internals.startStream('s1', VIDEO, AUDIO);
+      const { child } = spawned.calls[spawned.calls.length - 1];
+      (
+        internals.proxySessions.get('s1')!.proxyServer as { isAlive: boolean }
+      ).isAlive = false;
+      child.stderr.emit(
+        'data',
+        Buffer.from('Stream #0:1: Audio: aac, 0 channels')
+      );
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+      await vi.waitFor(() =>
+        expect(spawned.calls[spawned.calls.length - 1].child).not.toBe(child)
+      );
+      // the replaced ffmpeg reports its SIGKILL after the retry was counted
+      child.emit('close', null, 'SIGKILL');
+    }
+    expect(internals.retryStream).toHaveBeenCalledTimes(2);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).toHaveBeenCalledWith('s1');
+  });
+
+  it('keeps audio for the retry when ffmpeg saw none on a closed tunnel', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const proxy = internals.proxySessions.get('s1')!.proxyServer as {
+      isAlive: boolean;
+    };
+    proxy.isAlive = false;
+
+    spawned.calls[0].child.stderr.emit(
+      'data',
+      Buffer.from('Stream #0:1: Audio: aac, 0 channels')
+    );
+    await vi.waitFor(() =>
+      expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO)
+    );
+    expect(internals.audioDisabledSessions.has('s1')).toBe(false);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+});
+
+describe('ffmpeg exit on an IMMI stream', () => {
+  beforeEach(() => {
+    spawned.calls = [];
+  });
+
+  it('asks Blink for a new stream when the relay ends it cleanly', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    spawned.calls[0].child.emit('close', 0, null);
+    expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+
+  it('takes no second retry slot while a retry is already running', async () => {
+    const { internals } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    (
+      internals as unknown as { retryingSessions: Set<string> }
+    ).retryingSessions.add('s1');
+
+    spawned.calls[0].child.emit('close', 0, null);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when HomeKit already stopped the session', async () => {
+    const { internals, log } = makeDelegate(true);
+    primeImmiSession(internals);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    internals.sessionInfoCache.delete('s1');
+
+    spawned.calls[0].child.emit('close', 0, null);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+});
