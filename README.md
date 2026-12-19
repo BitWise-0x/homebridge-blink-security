@@ -121,7 +121,7 @@ graph TD
 - **Motion detection**: Motion events surfaced to HomeKit by polling the Blink cloud (configurable interval, with debounce). Detection trails the Blink app's own notification by roughly the clip upload time plus one poll cycle, or arrives within seconds from Blink's push notifications with `enable-push-notifications`
 - **Local storage motion**: Motion notifications without a Blink subscription. Accounts with no cloud storage use clips saved to the Sync Module's USB drive instead (`local-storage-motion`)
 - **Motion enable/disable**: Per-camera switch to turn motion detection on or off
-- **Snapshots**: Thumbnail refresh while the Home app is requesting snapshots, at most once per `camera-thumbnail-refresh-seconds` for each camera with motion detection enabled (armed or disarmed), with caching and retry
+- **Snapshots**: Thumbnail refresh while the Home app is requesting snapshots, at most once per `camera-thumbnail-refresh-seconds` for each camera with motion detection enabled (armed or disarmed), with caching and retry. Refreshes wait while a live view is open
 - **Battery**: Battery level and low-battery alerts (Outdoor/Indoor models)
 - **Temperature**: Ambient temperature sensor (Outdoor/Indoor models)
 - **Doorbell press**: Doorbell button presses raised as HomeKit doorbell events, so HomePods chime and the Home app notifies. Found by cloud polling, like motion, or within a second or two from Blink's push notifications with `enable-push-notifications`, which also works without a Blink subscription
@@ -132,7 +132,7 @@ graph TD
 - **One-way audio**: Listen-in on IMMI and RTSP cameras transcoded to AAC-ELD for HomeKit. Cameras with no microphone fall back to video-only automatically
 - **OAuth 2.0 + PKCE**: Token refresh and persistent sessions across restarts
 - **2FA**: One-time PIN verification for Blink's two-factor auth
-- **Live view recovery**: Reconnects a dropped live view, and logs Blink's reason when it refuses one
+- **Live view recovery**: Reconnects a live view that drops, ends before video arrives, or gets no video from Blink, and logs Blink's reason when it refuses one
 - **Snapshot fallback**: Streams the last thumbnail when live view is unavailable, refused, or in a format the plugin cannot play
 - **Stale accessory cleanup**: Removes devices no longer on your Blink account
 - **HomeKit-safe names**: Cleans names HomeKit rejects and drops a doubled "Blink" prefix, also on devices renamed in the Blink app. Names set in the Home app are kept
