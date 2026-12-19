@@ -296,4 +296,58 @@ describe('ImmiTunnel handshake', () => {
     expect(writes()).toContainEqual(immiKeepAlive(2));
     await tunnel.stop();
   });
+
+  const videoFrame = () => {
+    const payload = Buffer.alloc(188, 0x47);
+    const header = Buffer.alloc(9);
+    header.writeUInt32BE(payload.length, 5);
+    return Buffer.concat([header, payload]);
+  };
+
+  it('ends a session whose relay sends no video', async () => {
+    const tunnel = new ImmiTunnel(0, 'relay.example', '127.0.0.1', 8560, 7);
+    await tunnel.start();
+    const socket = sockets.last as FakeTlsSocket;
+    const ended = vi.fn();
+    tunnel.dataStream!.on('end', ended).resume();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(socket.destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.destroy).toHaveBeenCalledOnce();
+    expect(tunnel.isAlive).toBe(false);
+    expect(ended).toHaveBeenCalledOnce();
+    await tunnel.stop();
+  });
+
+  it('keeps a session whose relay sent video', async () => {
+    const tunnel = new ImmiTunnel(0, 'relay.example', '127.0.0.1', 8560, 7);
+    await tunnel.start();
+    const socket = sockets.last as FakeTlsSocket;
+    tunnel.dataStream!.resume();
+    tunnel.dataStream!.write(videoFrame());
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.destroy).not.toHaveBeenCalled();
+    expect(tunnel.isAlive).toBe(true);
+    await tunnel.stop();
+  });
+
+  it('leaves a session alone once it is stopped or closed', async () => {
+    const stopped = new ImmiTunnel(0, 'relay.example', '127.0.0.1', 8560, 7);
+    await stopped.start();
+    const stoppedSocket = sockets.last as FakeTlsSocket;
+    await stopped.stop();
+    stoppedSocket.destroy.mockClear();
+
+    const closed = new ImmiTunnel(0, 'relay.example', '127.0.0.1', 8560, 7);
+    await closed.start();
+    const closedSocket = sockets.last as FakeTlsSocket;
+    closedSocket.emit('close');
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(stoppedSocket.destroy).not.toHaveBeenCalled();
+    expect(closedSocket.destroy).not.toHaveBeenCalled();
+    await closed.stop();
+  });
 });

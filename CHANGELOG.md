@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.5-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.4...v2.4.5-beta.1) (2026-12-19)
+
+### Bug Fixes
+
+* **streaming:** retry a live view whose relay sends no video ([ea4388c](https://github.com/BitWise-0x/homebridge-blink-security/commit/ea4388cc666a66f6a4efe46eaa5d4f30255e5dbd))
+
 ## [2.4.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.3...v2.4.4) (2026-12-19)
 
 ### Bug Fixes
