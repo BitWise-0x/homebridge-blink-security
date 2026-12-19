@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.1...v2.4.2-beta.1) (2026-12-19)
+
+### Bug Fixes
+
+* **streaming:** skip live view requests while Blink's RMS session is open ([314965c](https://github.com/BitWise-0x/homebridge-blink-security/commit/314965cd3ba91a371a04255e50c1ca6d992ae644))
+
 ## [2.4.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.0...v2.4.1) (2026-12-19)
 
 ### Bug Fixes

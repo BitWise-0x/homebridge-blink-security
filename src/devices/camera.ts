@@ -49,6 +49,8 @@ export class BlinkCamera extends BlinkDevice {
   private lastGoodThumbnail?: Buffer;
   /** IMMI auth token from the latest liveview answer. */
   liveViewToken?: string;
+  /** Seconds Blink keeps the latest liveview session open. */
+  liveViewDuration?: number;
 
   constructor(data: HomescreenCamera, blink: Blink, isOwlDevice = false) {
     super(data);
@@ -416,6 +418,10 @@ export class BlinkCamera extends BlinkDevice {
       `${this.name} - LiveView response: server=${data?.server ? streamHost(data.server) : 'none'}, id=${data?.id ?? data?.command_id ?? 'none'}`
     );
     this.liveViewToken = data?.liveview_token;
+    this.liveViewDuration =
+      typeof data?.duration === 'number' && data.duration > 0
+        ? data.duration
+        : undefined;
     if (!data?.server) {
       const reason = blinkReason(data);
       if (reason) {

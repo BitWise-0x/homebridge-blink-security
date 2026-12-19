@@ -512,6 +512,12 @@ describe('BlinkCamera.getLiveViewURL', () => {
     expect(camera.liveViewToken).toBeUndefined();
   });
 
+  it("keeps the answer's session duration", async () => {
+    const { camera } = makeLiveCamera({ server: 'immis://h/x', duration: 300 });
+    await camera.getLiveViewURL();
+    expect(camera.liveViewDuration).toBe(300);
+  });
+
   it('returns the stream address', async () => {
     const { camera, log } = makeLiveCamera({ server: 'immis://h/x' });
     await expect(camera.getLiveViewURL()).resolves.toBe('immis://h/x');
