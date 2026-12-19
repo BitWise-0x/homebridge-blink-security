@@ -1,5 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
-import { Blink, THUMBNAIL_RETRY } from '../index.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  Blink,
+  THUMBNAIL_RETRY,
+  LIVE_VIEW_MAX,
+  LIVE_VIEW_PENDING,
+  LIVE_VIEW_SETTLE,
+} from '../index.js';
 import { DEFAULT_OPTIONS } from '../../lib/config.js';
 import type { BlinkAuthClient } from '../../lib/auth.js';
 import type { Logger } from 'homebridge';
@@ -163,5 +169,124 @@ describe('Blink.refreshDoorbellThumbnail scheduled refresh', () => {
     });
     await blink.refreshDoorbellThumbnail(100, 42);
     expect(api.updateDoorbellThumbnail).not.toHaveBeenCalled();
+  });
+});
+
+describe('Blink thumbnail refresh around live views', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends no thumbnail command while a live view runs', async () => {
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+      doorbells: [{ ...makeDevice('lotus'), id: 43 }],
+    });
+    blink.liveViewStarted('42:s1');
+    await blink.refreshCameraThumbnail(100, 42, true);
+    await blink.refreshDoorbellThumbnail(100, 43, true);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+    expect(api.updateDoorbellThumbnail).not.toHaveBeenCalled();
+
+    blink.liveViewEnded('42:s1');
+    await blink.refreshCameraThumbnail(100, 42, true);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('drops a thumbnail command still retrying when a live view starts', async () => {
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    api.command.mockImplementation(async (_networkID, send) => {
+      await send();
+      blink.liveViewStarted('9:s2');
+      return send();
+    });
+    await blink.refreshCameraThumbnail(100, 42, true);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('stops counting a live view whose stop never came', async () => {
+    vi.useFakeTimers();
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    blink.liveViewStarted('42:s1');
+    vi.advanceTimersByTime(LIVE_VIEW_MAX * 1000 - 1);
+    await blink.refreshCameraThumbnail(100, 42, true);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    await blink.refreshCameraThumbnail(100, 42, true);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('sends an owed thumbnail once live views have been quiet', async () => {
+    vi.useFakeTimers();
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    const camera = blink.cameras.get(42)!;
+    blink.liveViewStarted('42:s1');
+    blink.liveViewStarted('9:s2');
+    blink.liveViewEnded('42:s1', camera);
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+
+    blink.liveViewEnded('9:s2');
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000 - 1);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('sends an owed thumbnail once a live view with no stop has lapsed', async () => {
+    vi.useFakeTimers();
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    blink.liveViewStarted('42:s1');
+    blink.liveViewEnded('42:s1', blink.cameras.get(42)!);
+    blink.liveViewStarted('9:s2', LIVE_VIEW_PENDING);
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_PENDING * 1000 - 1);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('owes the thumbnail again when a live view starts during its refresh', async () => {
+    vi.useFakeTimers();
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    api.command.mockImplementationOnce(async (_networkID, send) => {
+      blink.liveViewStarted('9:s2');
+      return send();
+    });
+    blink.liveViewStarted('42:s1');
+    blink.liveViewEnded('42:s1', blink.cameras.get(42)!);
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+
+    blink.liveViewEnded('9:s2');
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
+  });
+
+  it('holds an owed thumbnail when another live view starts', async () => {
+    vi.useFakeTimers();
+    const { blink, api } = await makeBlink(true, {
+      cameras: [makeDevice('catalina')],
+    });
+    blink.liveViewStarted('42:s1');
+    blink.liveViewEnded('42:s1', blink.cameras.get(42)!);
+    blink.liveViewStarted('9:s2');
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).not.toHaveBeenCalled();
+
+    blink.liveViewEnded('9:s2');
+    await vi.advanceTimersByTimeAsync(LIVE_VIEW_SETTLE * 1000);
+    expect(api.updateCameraThumbnail).toHaveBeenCalledOnce();
   });
 });

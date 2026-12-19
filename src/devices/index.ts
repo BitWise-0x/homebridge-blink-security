@@ -27,7 +27,7 @@ import {
   type LocalStoragePollState,
 } from './localStorage.js';
 import { ExponentialBackoff, logSafe } from '../lib/utils.js';
-import { BlinkHttpError } from '../lib/client.js';
+import { BlinkHttpError, describeError } from '../lib/client.js';
 import {
   BlinkPushListener,
   isDoorbellPress,
@@ -48,6 +48,15 @@ export const THUMBNAIL_TTL = 60 * 60;
 // never advanced), so one transient failure neither hammers Blink on every
 // HomeKit snapshot request nor holds off the next attempt for a full TTL.
 export const THUMBNAIL_RETRY = 5 * 60;
+// Longest a live view is counted as running without its stop being seen,
+// Blink's own session length.
+export const LIVE_VIEW_MAX = 5 * 60;
+// The same for a live view HomeKit has set up and not yet started; it sends
+// no stop for one it abandons.
+export const LIVE_VIEW_PENDING = 30;
+// Quiet time after the last live view before the thumbnails it owes are
+// requested, so switching cameras does not send one in between.
+export const LIVE_VIEW_SETTLE = 5;
 export const MOTION_POLL = 15;
 export const STATUS_POLL = 20;
 export const ARMED_DELAY = 60;
@@ -105,6 +114,13 @@ export class Blink {
   cameras = new Map<number, BlinkCamera>();
   doorbells = new Map<number, BlinkDoorbell>();
   sirens = new Map<number, BlinkSiren>();
+
+  // Live views in progress and when each is given up on. A thumbnail command
+  // sent meanwhile is answered "busy" for as long as they run and, once it
+  // gets through, can break the next live view of its camera.
+  private readonly liveViews = new Map<string, number>();
+  private readonly owedThumbnails = new Set<BlinkCamera>();
+  private owedThumbnailTimer?: ReturnType<typeof setTimeout>;
 
   private readonly statusPoll: number;
   private readonly motionPoll: number;
@@ -1322,6 +1338,74 @@ export class Blink {
     await this.refreshData(true);
   }
 
+  private get liveViewRunning(): boolean {
+    for (const [key, until] of this.liveViews) {
+      if (Date.now() >= until) {
+        this.liveViews.delete(key);
+      }
+    }
+    return this.liveViews.size > 0;
+  }
+
+  liveViewStarted(key: string, seconds = LIVE_VIEW_MAX): void {
+    this.liveViews.set(key, Date.now() + seconds * 1000);
+  }
+
+  /** `refresh` gets a new thumbnail once no live view is running. */
+  liveViewEnded(key: string, refresh?: BlinkCamera): void {
+    this.liveViews.delete(key);
+    if (refresh) {
+      this.owedThumbnails.add(refresh);
+    }
+    this.scheduleOwedThumbnails();
+  }
+
+  private scheduleOwedThumbnails(): void {
+    clearTimeout(this.owedThumbnailTimer);
+    if (this.owedThumbnails.size > 0) {
+      this.owedThumbnailTimer = setTimeout(
+        () => void this.refreshOwedThumbnails(),
+        LIVE_VIEW_SETTLE * 1000
+      );
+      this.owedThumbnailTimer.unref();
+    }
+  }
+
+  /** Send a command, or drop it (and its busy retries) once a live view runs. */
+  private unlessLiveView(
+    send: () => Promise<CommandResponse>
+  ): Promise<CommandResponse> {
+    return this.liveViewRunning ? Promise.resolve({}) : send();
+  }
+
+  private async refreshOwedThumbnails(): Promise<void> {
+    for (const camera of [...this.owedThumbnails]) {
+      if (this.liveViewRunning) {
+        // looked at again later: a live view can end without a stop
+        this.scheduleOwedThumbnails();
+        return;
+      }
+      if (!this.owedThumbnails.delete(camera)) {
+        // an overlapping run took it
+        continue;
+      }
+      try {
+        await camera.refreshThumbnail(true);
+      } catch (err) {
+        this.log.debug(
+          `${camera.name} - Post-stream thumbnail refresh failed: ${describeError(err)}`
+        );
+      }
+      camera.clearThumbnailCache();
+      if (this.liveViewRunning) {
+        // its command may have been dropped for the new live view
+        this.owedThumbnails.add(camera);
+        this.scheduleOwedThumbnails();
+        return;
+      }
+    }
+  }
+
   /** When a device next becomes due for a thumbnail refresh. */
   private nextThumbnailRefresh(device: BlinkCamera, ttl: number): number {
     return Math.max(
@@ -1335,6 +1419,10 @@ export class Blink {
     cameraID?: number,
     force = false
   ): Promise<void> {
+    if (this.liveViewRunning) {
+      this.log.debug('Cloud thumbnail refresh skipped: live view running');
+      return;
+    }
     const cameras = [...this.cameras.values()]
       .filter(camera => !networkID || camera.networkID === networkID)
       .filter(camera => !cameraID || camera.cameraID === cameraID);
@@ -1378,7 +1466,9 @@ export class Blink {
           await this.api.lock(
             `refreshCameraThumbnail(${camera.networkID}, ${camera.cameraID})`,
             async () => {
-              await this.api.command(camera.networkID, updateCamera);
+              await this.api.command(camera.networkID, () =>
+                this.unlessLiveView(updateCamera)
+              );
             }
           );
 
@@ -1568,6 +1658,10 @@ export class Blink {
     if (!doorbell) {
       return;
     }
+    if (this.liveViewRunning) {
+      this.log.debug('Cloud thumbnail refresh skipped: live view running');
+      return;
+    }
 
     const ttl = force ? 500 : this.snapshotRate * 1000;
     const lastSnapshot = this.nextThumbnailRefresh(doorbell, ttl);
@@ -1596,7 +1690,9 @@ export class Blink {
         `refreshDoorbellThumbnail(${networkID}, ${doorbellID})`,
         async () => {
           await this.api.command(networkID, () =>
-            this.api.updateDoorbellThumbnail(networkID, doorbellID)
+            this.unlessLiveView(() =>
+              this.api.updateDoorbellThumbnail(networkID, doorbellID)
+            )
           );
         }
       );

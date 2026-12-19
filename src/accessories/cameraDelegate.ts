@@ -39,6 +39,7 @@ const H264_LIVE_ENCODER = [
 ];
 
 import type { BlinkCamera } from '../devices/camera.js';
+import { LIVE_VIEW_PENDING } from '../devices/index.js';
 import { ImmiTunnel, RtspToH264Proxy } from '../lib/proxy.js';
 import {
   rtpLocalAddress,
@@ -98,6 +99,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private pendingSessions = new Map<string, SessionInfo>();
   private proxySessions = new Map<string, ProxySession>();
   private sessionOpens = new Map<string, Promise<void>>();
+  // Sessions that asked Blink for a live view, reported to it until they stop.
+  private liveViewSessions = new Set<string>();
   private rmsRelayWarned = false;
   // After an RMS relay answer, a new live view request only wakes the camera
   // and collides (409) with Blink's still-open session, so snapshots are
@@ -107,6 +110,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private streamTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private streamStartTimes = new Map<string, number>();
   private streamRetries = new Map<string, number>();
+  private retryingSessions = new Set<string>();
   private sessionInfoCache = new Map<string, SessionInfo>();
   private outputErrorSessions = new Set<string>();
   private audioDisabledSessions = new Set<string>();
@@ -127,7 +131,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   // proxy servers on an accessory that has already been torn down.
   private destroyed = false;
 
-  private static readonly RETRYABLE_FFMPEG_CODES = new Set([251, 187]);
+  // 0 is ffmpeg ending cleanly because the IMMI stream on its stdin ended.
+  private static readonly RETRYABLE_FFMPEG_CODES = new Set([0, 251, 187]);
   private static readonly MAX_STREAM_RETRIES = 2;
   private static readonly RETRY_DELAY_MS = 2000;
 
@@ -282,6 +287,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     let liveViewURL: string | undefined;
     const rmsHold = Date.now() < this.rmsHoldUntil;
     if (this.liveViewEnabled && !rmsHold) {
+      this.liveViewSessions.add(sessionID);
+      this.blinkCamera.blink.liveViewStarted(
+        this.liveViewKey(sessionID),
+        LIVE_VIEW_PENDING
+      );
       try {
         liveViewURL = await this.blinkCamera.getLiveViewURL(30);
       } catch (err) {
@@ -354,6 +364,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       // startStream may still be waiting on Blink for the liveview; HAP
       // times this write out at 9 s.
       callback();
+      if (this.liveViewSessions.has(request.sessionID)) {
+        this.blinkCamera.blink.liveViewStarted(
+          this.liveViewKey(request.sessionID)
+        );
+      }
       await this.startStream(request.sessionID, request.video, request.audio);
       return;
     } else if (request.type === this.hap.StreamRequestTypes.RECONFIGURE) {
@@ -401,7 +416,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         `${this.blinkCamera.name} - No video source available, cannot start stream`
       );
       this.pendingSessions.delete(sessionID);
-      this.controller?.forceStopStreamingSession(sessionID);
+      this.forceStop(sessionID);
       return;
     }
 
@@ -669,11 +684,26 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     if (rtspProxy?.isImmi && rtspProxy.proxyServer) {
       const tunnel = rtspProxy.proxyServer as ImmiTunnel;
       if (!tunnel.isAlive) {
+        ffmpegVideo.kill('SIGKILL');
+        // Blink drops a stream opened while it is still closing the camera's
+        // previous session; a new request gets a working one.
+        const retries = this.streamRetries.get(sessionID) ?? 0;
+        if (retries < BlinkCameraDelegate.MAX_STREAM_RETRIES) {
+          this.streamRetries.set(sessionID, retries + 1);
+          this.sessionInfoCache.set(sessionID, sessionInfo);
+          this.log.warn(
+            `${this.blinkCamera.name} - IMMI tunnel closed before stream start, retrying (${retries + 1}/${BlinkCameraDelegate.MAX_STREAM_RETRIES})...`
+          );
+          this.retryStream(sessionID, video, audio).catch(err =>
+            this.log.error(`${this.blinkCamera.name} - Retry failed: ${err}`)
+          );
+          return;
+        }
+        this.streamRetries.delete(sessionID);
         this.log.warn(
           `${this.blinkCamera.name} - IMMI tunnel closed before stream start, aborting`
         );
-        ffmpegVideo.kill('SIGKILL');
-        this.controller?.forceStopStreamingSession(sessionID);
+        this.forceStop(sessionID);
         return;
       }
       tunnel.dataStream?.pipe(ffmpegVideo.stdin!);
@@ -696,7 +726,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
           `${this.blinkCamera.name} - Stream timeout (${MAX_STREAM_MS / 1000}s), stopping`
         );
         ffmpegVideo.kill('SIGKILL');
-        this.controller?.forceStopStreamingSession(sessionID);
+        this.forceStop(sessionID);
       }, MAX_STREAM_MS)
     );
 
@@ -773,6 +803,14 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       }
 
       if (code !== null && code !== 255) {
+        // HomeKit stopped the session: this ffmpeg ended with its proxy.
+        if (!this.sessionInfoCache.has(sessionID)) {
+          return;
+        }
+        // Its stderr already started one for this failure.
+        if (this.retryingSessions.has(sessionID)) {
+          return;
+        }
         const retries = this.streamRetries.get(sessionID) ?? 0;
         const isOutputError = this.outputErrorSessions.has(sessionID);
         this.outputErrorSessions.delete(sessionID);
@@ -794,9 +832,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
           this.log.error(
             `${this.blinkCamera.name} - LiveView ERROR: ${signal} with code: ${code}`
           );
-          this.controller?.forceStopStreamingSession(sessionID);
+          this.forceStop(sessionID);
         }
-      } else {
+      } else if (signal !== 'SIGKILL') {
+        // SIGKILL is this delegate replacing or stopping the process; a
+        // replacement keeps counting the session's retries.
         this.streamRetries.delete(sessionID);
       }
     });
@@ -834,6 +874,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       proxy?.isImmi && proxy.proxyServer
         ? (proxy.proxyServer as ImmiTunnel)
         : undefined;
+    if (tunnel && !tunnel.isAlive) {
+      // ffmpeg found no audio parameters because the relay closed the stream
+      // early, not because the camera sends none.
+      this.audioDisabledSessions.delete(sessionID);
+    }
     const oldFfmpeg = this.ongoingSessions.get(sessionID);
     if (oldFfmpeg) {
       if (tunnel?.dataStream && oldFfmpeg.stdin) {
@@ -860,12 +905,25 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       this.log.warn(
         `${this.blinkCamera.name} - Audio-disable restart: session info missing, giving up`
       );
-      this.controller?.forceStopStreamingSession(sessionID);
+      this.forceStop(sessionID);
       return;
     }
     this.pendingSessions.set(sessionID, sessionInfo);
 
     await this.startStream(sessionID, video, audio);
+  }
+
+  private liveViewKey(sessionID: string): string {
+    return `${this.blinkCamera.cameraID}:${sessionID}`;
+  }
+
+  /** End a session from this side. HomeKit sends no stop for it. */
+  private forceStop(sessionID: string): void {
+    this.controller?.forceStopStreamingSession(sessionID);
+    this.streamRetries.delete(sessionID);
+    if (this.liveViewSessions.delete(sessionID)) {
+      this.blinkCamera.blink.liveViewEnded(this.liveViewKey(sessionID));
+    }
   }
 
   private async stopStream(sessionID: string): Promise<void> {
@@ -923,8 +981,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       this.ongoingSessions.delete(sessionID);
     }
 
-    // After a real live view, request a fresh thumbnail so the Home app
-    // shows a recent image instead of a stale one.
+    // After a real live view the camera is owed a fresh thumbnail, so the
+    // Home app shows a recent image instead of a stale one. Blink sends it
+    // once no live view is running.
     // Skip for: image-fallback streams and if a forced refresh already
     // happened recently (avoid 409s).
     const shouldRefresh =
@@ -932,14 +991,12 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     if (shouldRefresh) {
       this.lastForcedRefresh = Date.now();
-      this.blinkCamera
-        .refreshThumbnail(true)
-        .catch(e =>
-          this.log.debug(
-            `${this.blinkCamera.name} - Post-stream thumbnail refresh failed: ${e}`
-          )
-        )
-        .finally(() => this.blinkCamera.clearThumbnailCache());
+    }
+    if (this.liveViewSessions.delete(sessionID)) {
+      this.blinkCamera.blink.liveViewEnded(
+        this.liveViewKey(sessionID),
+        shouldRefresh ? this.blinkCamera : undefined
+      );
     }
   }
 
@@ -980,8 +1037,13 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     this.pendingSessions.clear();
     this.sessionOpens.clear();
+    for (const sessionID of this.liveViewSessions) {
+      this.blinkCamera.blink.liveViewEnded(this.liveViewKey(sessionID));
+    }
+    this.liveViewSessions.clear();
     this.streamStartTimes.clear();
     this.streamRetries.clear();
+    this.retryingSessions.clear();
     this.sessionInfoCache.clear();
     this.outputErrorSessions.clear();
     this.audioDisabledSessions.clear();
@@ -993,6 +1055,24 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     video: VideoInfo,
     audio: AudioInfo
   ): Promise<void> {
+    // ffmpeg's stderr and its exit can each ask for a retry of one failure.
+    if (this.retryingSessions.has(sessionID)) {
+      return;
+    }
+    this.retryingSessions.add(sessionID);
+    let reopened: boolean;
+    try {
+      reopened = await this.reopenLiveView(sessionID);
+    } finally {
+      this.retryingSessions.delete(sessionID);
+    }
+    if (reopened) {
+      await this.startStream(sessionID, video, audio);
+    }
+  }
+
+  /** Replace a session's proxy with one on a new liveview; false gives up. */
+  private async reopenLiveView(sessionID: string): Promise<boolean> {
     // Clean up old proxy and ffmpeg process
     const oldProxy = this.proxySessions.get(sessionID);
     try {
@@ -1008,7 +1088,13 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     await sleep(BlinkCameraDelegate.RETRY_DELAY_MS);
     if (this.destroyed) {
-      return;
+      return false;
+    }
+    // HomeKit stopped the session during the wait; a liveview requested now
+    // would open a Blink session nobody watches.
+    if (!this.sessionInfoCache.has(sessionID)) {
+      this.streamRetries.delete(sessionID);
+      return false;
     }
 
     // Request fresh LiveView URL
@@ -1024,7 +1110,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     // The liveview request is another suspension point; the accessory may
     // have been torn down while it was in flight.
     if (this.destroyed) {
-      return;
+      return false;
     }
 
     // HomeKit may have stopped the session meanwhile; a proxy opened for it
@@ -1035,10 +1121,14 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         `${this.blinkCamera.name} - Retry: session info missing, giving up`
       );
       this.streamRetries.delete(sessionID);
-      this.controller?.forceStopStreamingSession(sessionID);
-      return;
+      this.forceStop(sessionID);
+      return false;
     }
 
+    if (liveViewURL) {
+      this.liveViewSessions.add(sessionID);
+      this.blinkCamera.blink.liveViewStarted(this.liveViewKey(sessionID));
+    }
     const proxy = liveViewURL
       ? await this.openLiveViewProxy(liveViewURL)
       : undefined;
@@ -1050,8 +1140,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         );
       }
       this.streamRetries.delete(sessionID);
-      this.controller?.forceStopStreamingSession(sessionID);
-      return;
+      this.forceStop(sessionID);
+      return false;
     }
     this.proxySessions.set(sessionID, proxy);
 
@@ -1061,8 +1151,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     // Restore sessionInfo from cache so startStream can access it
     this.pendingSessions.set(sessionID, sessionInfo);
-
-    await this.startStream(sessionID, video, audio);
+    return true;
   }
 
   /**
