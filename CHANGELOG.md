@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.3-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.2...v2.4.3-beta.1) (2026-12-19)
+
+### Bug Fixes
+
+* **streaming:** hold thumbnail refreshes during live views and retry dropped streams ([3f14125](https://github.com/BitWise-0x/homebridge-blink-security/commit/3f14125ba8018db5c1727bfa04e9deabd6e93d69))
+
 ## [2.4.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.1...v2.4.2) (2026-12-19)
 
 ### Bug Fixes
