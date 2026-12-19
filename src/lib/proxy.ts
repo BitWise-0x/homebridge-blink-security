@@ -497,6 +497,8 @@ export class RtspToH264Proxy {
 // Bytes 5-8: payload length (uint32 BE)
 const IMMI_HEADER_SIZE = 9;
 const IMMI_MSG_VIDEO = 0x00;
+// A relay sends video within about a second of the handshake.
+const IMMI_FIRST_VIDEO_MS = 10_000;
 // MPEG-TS sync byte (0x47) — retained for reference but no longer used
 // for frame filtering since IMMI/MPEG-TS boundaries don't always align.
 
@@ -534,6 +536,7 @@ class ImmiFrameStripper extends Transform {
           if (!this._firstVideoLogged) {
             this._firstVideoLogged = true;
             this._log?.debug(`IMMI first video frame: ${toConsume} bytes`);
+            this.emit('video');
           }
           this.push(this._buffer.subarray(0, toConsume));
         }
@@ -692,6 +695,7 @@ export class ImmiTunnel {
   private _tcpSocket?: net.Socket;
   private _latencyInterval?: ReturnType<typeof setInterval>;
   private _keepAliveInterval?: ReturnType<typeof setInterval>;
+  private _noVideoTimer?: ReturnType<typeof setTimeout>;
   private _stripper?: ImmiFrameStripper;
 
   constructor(
@@ -779,7 +783,19 @@ export class ImmiTunnel {
     // The IMMI VIDEO frames (type 0x00) contain MPEG-TS with multiplexed
     // H.264 video and AAC audio. The stripper removes IMMI frame headers
     // and control frames, passing only the MPEG-TS payload to ffmpeg.
-    this._stripper = new ImmiFrameStripper(this._log);
+    const stripper = new ImmiFrameStripper(this._log);
+    this._stripper = stripper;
+    // A relay can accept the session and then send nothing. Ending the
+    // stream lets the caller ask Blink for a new one.
+    const noVideoTimer = setTimeout(() => {
+      this._log?.debug(
+        `IMMI no video after ${IMMI_FIRST_VIDEO_MS / 1000}s, closing`
+      );
+      tlsSocket.destroy();
+      stripper.end();
+    }, IMMI_FIRST_VIDEO_MS);
+    this._noVideoTimer = noVideoTimer;
+    stripper.once('video', () => clearTimeout(noVideoTimer));
     let firstData = true;
     tlsSocket.on('data', (chunk: Buffer) => {
       if (firstData) {
@@ -871,6 +887,7 @@ export class ImmiTunnel {
       clearInterval(this._keepAliveInterval);
       this._keepAliveInterval = undefined;
     }
+    clearTimeout(this._noVideoTimer);
   }
 
   async stop(): Promise<void> {
