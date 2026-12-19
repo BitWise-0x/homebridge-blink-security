@@ -3,11 +3,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const proxies = vi.hoisted(() => ({
   started: [] as string[],
   stopped: 0,
+  ports: [] as number[],
+  clientIds: [] as number[],
+  tokens: [] as string[],
   onStart: undefined as (() => void) | undefined,
 }));
 
 vi.mock('../../lib/proxy.js', () => {
   class ImmiTunnel {
+    constructor(...args: unknown[]) {
+      proxies.ports.push(args[3] as number);
+      proxies.clientIds.push(args[4] as number);
+      proxies.tokens.push(args[7] as string);
+    }
+
     start = vi.fn(async () => {
       proxies.started.push('immi');
     });
@@ -15,6 +24,10 @@ vi.mock('../../lib/proxy.js', () => {
     stop = vi.fn().mockResolvedValue(undefined);
   }
   class RtspToH264Proxy {
+    constructor(...args: unknown[]) {
+      proxies.ports.push(args[4] as number);
+    }
+
     start = vi.fn(async () => {
       proxies.started.push('rtsp');
       proxies.onStart?.();
@@ -44,9 +57,11 @@ import type { HAP, Logger } from 'homebridge';
 interface Internals {
   proxySessions: Map<string, { isImmi?: boolean; isRtsp?: boolean }>;
   sessionInfoCache: Map<string, unknown>;
+  sessionOpens: Map<string, Promise<void>>;
   openLiveViewProxy: (url: string) => Promise<unknown>;
   retryStream: (id: string, v: unknown, a: unknown) => Promise<void>;
   startStream: (id: string, v: unknown, a: unknown) => Promise<void>;
+  stopStream: (id: string) => Promise<void>;
   controller?: { forceStopStreamingSession: ReturnType<typeof vi.fn> };
   destroyed: boolean;
 }
@@ -73,13 +88,16 @@ function makeDelegate(liveViewURL?: string) {
   const internals = delegate as unknown as Internals;
   internals.startStream = vi.fn().mockResolvedValue(undefined);
   internals.controller = { forceStopStreamingSession: vi.fn() };
-  return { internals, log };
+  return { internals, log, camera };
 }
 
 describe('BlinkCameraDelegate live view proxies', () => {
   beforeEach(() => {
     proxies.started = [];
     proxies.stopped = 0;
+    proxies.ports = [];
+    proxies.clientIds = [];
+    proxies.tokens = [];
     proxies.onStart = undefined;
   });
 
@@ -90,6 +108,55 @@ describe('BlinkCameraDelegate live view proxies', () => {
     );
     expect(proxy).toMatchObject({ isImmi: true, host: 'relay.example' });
     expect(proxies.started).toEqual(['immi']);
+    expect(proxies.ports).toEqual([443]);
+  });
+
+  it('connects to the port in the liveview URL', async () => {
+    const { internals } = makeDelegate();
+    await internals.openLiveViewProxy(
+      'immis://relay.example:8560/CONN__IMDS_SERIAL0123456789?client_id=7'
+    );
+    await internals.openLiveViewProxy('rtsps://relay.example:8443/stream');
+    await internals.openLiveViewProxy(
+      'immis://relay.example/CONN__IMDS_SERIAL0123456789?client_id=7'
+    );
+    expect(proxies.ports).toEqual([8560, 8443, 443]);
+  });
+
+  it('sends client ID 0 when the immis URL has none', async () => {
+    const { internals } = makeDelegate();
+    await internals.openLiveViewProxy(
+      'immis://relay.example:443/CONN__IMDS_SERIAL0123456789?client_id=7'
+    );
+    await internals.openLiveViewProxy(
+      'immis://relay.example:8560/CONN__IMDS_SERIAL0123456789'
+    );
+    expect(proxies.clientIds).toEqual([7, 0]);
+  });
+
+  it('serves the snapshot for an RMS relay without connecting', async () => {
+    const { internals, log } = makeDelegate();
+    const url =
+      'immis://1-2-3-4.123456789012.us-east-1.prod.rms.blink.amazon.dev:8560/CONN-ABCD__IMDS_123456789';
+    await expect(internals.openLiveViewProxy(url)).resolves.toBeUndefined();
+    await expect(internals.openLiveViewProxy(url)).resolves.toBeUndefined();
+    expect(proxies.started).toEqual([]);
+    expect(log.warn).toHaveBeenCalledOnce();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('RMS relay stream (not supported yet)')
+    );
+  });
+
+  it('sends the liveview token from the latest answer', async () => {
+    const { internals, camera } = makeDelegate();
+    await internals.openLiveViewProxy(
+      'immis://relay.example:8560/CONN__IMDS_SERIAL0123456789'
+    );
+    camera.liveViewToken = 'tok123';
+    await internals.openLiveViewProxy(
+      'immis://relay.example:8560/CONN__IMDS_SERIAL0123456789'
+    );
+    expect(proxies.tokens).toEqual(['', 'tok123']);
   });
 
   it('opens an RTSP proxy for an rtsps URL', async () => {
@@ -144,6 +211,9 @@ describe('BlinkCameraDelegate stream retry ownership', () => {
   beforeEach(() => {
     proxies.started = [];
     proxies.stopped = 0;
+    proxies.ports = [];
+    proxies.clientIds = [];
+    proxies.tokens = [];
     proxies.onStart = undefined;
   });
 
@@ -203,18 +273,27 @@ describe('BlinkCameraDelegate prepareStream teardown', () => {
   beforeEach(() => {
     proxies.started = [];
     proxies.stopped = 0;
+    proxies.ports = [];
+    proxies.clientIds = [];
+    proxies.tokens = [];
     proxies.onStart = undefined;
   });
 
-  function prepare(liveViewURL: string | undefined) {
+  function prepare(
+    liveViewURL: string | undefined,
+    getLiveViewURL?: () => Promise<string | undefined>
+  ) {
     const getThumbnail = vi.fn().mockResolvedValue(Buffer.from('jpeg'));
     const camera = {
       name: 'Closet',
       getThumbnail,
-      getLiveViewURL: vi.fn(async () => {
-        internals.destroyed = true;
-        return liveViewURL;
-      }),
+      getLiveViewURL: vi.fn(
+        getLiveViewURL ??
+          (async () => {
+            internals.destroyed = true;
+            return liveViewURL;
+          })
+      ),
     } as unknown as BlinkCamera;
     const log = {
       info: vi.fn(),
@@ -234,6 +313,7 @@ describe('BlinkCameraDelegate prepareStream teardown', () => {
       true
     );
     const internals = delegate as unknown as Internals;
+    internals.controller = { forceStopStreamingSession: vi.fn() };
     const key = Buffer.alloc(16);
     const request = {
       sessionID: 's1',
@@ -243,16 +323,20 @@ describe('BlinkCameraDelegate prepareStream teardown', () => {
       audio: { port: 2, srtpCryptoSuite: 0, srtp_key: key, srtp_salt: key },
     };
     const callback = vi.fn();
-    const run = () =>
-      delegate.prepareStream(request as never, callback as never);
-    return { internals, getThumbnail, callback, run };
+    const run = async () => {
+      await delegate.prepareStream(request as never, callback as never);
+      return { opening: internals.sessionOpens.get('s1') };
+    };
+    return { internals, getThumbnail, callback, run, log };
   }
 
   it('stops a proxy that opened after the accessory was torn down', async () => {
     const { internals, callback, run } = prepare(
       'rtsps://relay.example:443/stream'
     );
-    await run();
+    await (
+      await run()
+    ).opening;
     expect(proxies.stopped).toBe(1);
     expect(internals.proxySessions.get('s1')).toEqual({ path: undefined });
     expect(callback).toHaveBeenCalledOnce();
@@ -260,8 +344,81 @@ describe('BlinkCameraDelegate prepareStream teardown', () => {
 
   it('writes no snapshot fallback after the accessory was torn down', async () => {
     const { getThumbnail, callback, run } = prepare(undefined);
-    await run();
+    await (
+      await run()
+    ).opening;
     expect(getThumbnail).not.toHaveBeenCalled();
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
+  it('answers HomeKit before Blink returns the liveview', async () => {
+    let answer!: (url: string) => void;
+    const { internals, callback, run } = prepare(
+      undefined,
+      () => new Promise(resolve => (answer = resolve))
+    );
+    const { opening } = await run();
+    expect(callback).toHaveBeenCalledOnce();
+    expect(proxies.started).toEqual([]);
+
+    answer('rtsps://relay.example:443/stream');
+    await opening;
+    expect(internals.proxySessions.get('s1')).toMatchObject({ isRtsp: true });
+  });
+
+  it('stops a proxy that opened after HomeKit stopped the session', async () => {
+    let answer!: (url: string) => void;
+    const { internals, log, run } = prepare(
+      undefined,
+      () => new Promise(resolve => (answer = resolve))
+    );
+    const { opening } = await run();
+    const starting = internals.startStream('s1', {}, {});
+    await internals.stopStream('s1');
+
+    answer('rtsps://relay.example:443/stream');
+    await opening;
+    await starting;
+    expect(proxies.started).toEqual(['rtsp']);
+    expect(proxies.stopped).toBe(1);
+    expect(internals.proxySessions.has('s1')).toBe(false);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('No video source')
+    );
+  });
+
+  it('releases the session before awaiting its proxy stop', async () => {
+    const { internals, run } = prepare(undefined, () => new Promise(() => {}));
+    await run();
+    const stopping = internals.stopStream('s1');
+    expect(internals.proxySessions.has('s1')).toBe(false);
+    await stopping;
+  });
+});
+
+describe('BlinkCameraDelegate stream start', () => {
+  it('answers HomeKit before the stream has started', async () => {
+    const delegate = new BlinkCameraDelegate(
+      { name: 'Closet' } as unknown as BlinkCamera,
+      { debug: vi.fn() } as unknown as Logger,
+      {
+        StreamRequestTypes: { START: 'start', RECONFIGURE: 'r', STOP: 's' },
+      } as unknown as HAP
+    );
+    const internals = delegate as unknown as Internals;
+    internals.startStream = vi.fn(() => new Promise<void>(() => {}));
+    const callback = vi.fn();
+
+    void delegate.handleStreamRequest(
+      { sessionID: 's1', type: 'start', video: {}, audio: {} } as never,
+      callback as never
+    );
+    await Promise.resolve();
+
+    expect(internals.startStream).toHaveBeenCalledOnce();
     expect(callback).toHaveBeenCalledOnce();
   });
 });

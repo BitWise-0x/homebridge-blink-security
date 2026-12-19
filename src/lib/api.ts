@@ -728,6 +728,7 @@ export interface CommandStatusResponse {
 
 export interface LiveViewResponse {
   server?: string;
+  liveview_token?: string;
   id?: number;
   command_id?: number;
   message?: string;

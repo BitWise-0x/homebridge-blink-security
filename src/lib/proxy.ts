@@ -608,9 +608,13 @@ const IMMI_LATENCY_STATS = Buffer.from([
   0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
 ]);
 
-// IMMI keep-alive: 9-byte minimal packet (type 0x0A) sent every ~10 seconds
-const IMMI_KEEPALIVE = Buffer.alloc(9);
-IMMI_KEEPALIVE[0] = 0x0a; // KEEPALIVE message type
+/** IMMI keep-alive: 9-byte frame, type 0x0A, sequence at [1-4], no payload. */
+export function immiKeepAlive(seq: number): Buffer {
+  const frame = Buffer.alloc(9);
+  frame[0] = 0x0a;
+  frame.writeUInt32BE(seq, 1);
+  return frame;
+}
 
 /**
  * Build the IMMI binary connection header (122 bytes, TLV format).
@@ -623,15 +627,16 @@ IMMI_KEEPALIVE[0] = 0x0a; // KEEPALIVE message type
  *   [28]      0x01
  *   [29]      0x08
  *   [30-33]   Token length (64)
- *   [34-97]   Token field (zeros — auth token not required for IMMI)
+ *   [34-97]   Token field (liveview_token, zero-padded)
  *   [98-101]  Connection ID length (16)
  *   [102-117] Connection ID (UTF-8, zero-padded to 16 bytes)
  *   [118-121] Trailer 0x00000001
  */
-function buildImmiConnectionHeader(
+export function buildImmiConnectionHeader(
   clientId: number,
   connectionId: string,
-  serial: string
+  serial: string,
+  token = ''
 ): Buffer {
   const buf = Buffer.alloc(122); // fixed size, zero-filled
 
@@ -653,8 +658,12 @@ function buildImmiConnectionHeader(
   buf[28] = 0x01;
   buf[29] = 0x08;
 
-  // Token length prefix (offset 30) — 64, field at [34-97] stays zeros
+  // Token length prefix (offset 30) — 64, then the liveview_token at [34-97],
+  // zero-padded. Older relays accept an all-zero token.
   buf.writeUInt32BE(64, 30);
+  if (token) {
+    buf.write(token, 34, 64, 'utf-8');
+  }
 
   // Connection ID length prefix (offset 98) — 16
   buf.writeUInt32BE(16, 98);
@@ -676,6 +685,7 @@ export class ImmiTunnel {
   private readonly _clientId: number;
   private readonly _connectionId: string;
   private readonly _serial: string;
+  private readonly _token: string;
   private readonly _log?: Logger;
   private _server?: net.Server;
   private _tlsSocket?: tls.TLSSocket;
@@ -692,6 +702,7 @@ export class ImmiTunnel {
     clientId = 0,
     connectionId = '',
     serial = '',
+    token = '',
     log?: Logger
   ) {
     this._listenHost = listenHost;
@@ -701,6 +712,7 @@ export class ImmiTunnel {
     this._clientId = clientId;
     this._connectionId = connectionId;
     this._serial = serial;
+    this._token = token;
     this._log = log;
   }
 
@@ -738,14 +750,20 @@ export class ImmiTunnel {
     const connHeader = buildImmiConnectionHeader(
       this._clientId,
       this._connectionId,
-      this._serial
+      this._serial,
+      this._token
     );
     tlsSocket.write(connHeader);
     this._log?.debug(
-      `IMMI auth sent: clientId=${this._clientId} (${connHeader.length} bytes)`
+      `IMMI auth sent: clientId=${this._clientId}, token ${this._token.length} chars (${connHeader.length} bytes)`
     );
 
-    // Step 3: Start latency stats every 1s and keep-alive every 10s
+    // Step 3: keep-alive right after the header, as the reference clients
+    // do, then latency stats every 1s and a keep-alive every 10s with a
+    // rising sequence.
+    let keepAliveSeq = 1;
+    tlsSocket.write(immiKeepAlive(keepAliveSeq));
+    tlsSocket.write(IMMI_LATENCY_STATS);
     this._latencyInterval = setInterval(() => {
       if (!tlsSocket.destroyed) {
         tlsSocket.write(IMMI_LATENCY_STATS);
@@ -753,7 +771,7 @@ export class ImmiTunnel {
     }, 1000);
     this._keepAliveInterval = setInterval(() => {
       if (!tlsSocket.destroyed) {
-        tlsSocket.write(IMMI_KEEPALIVE);
+        tlsSocket.write(immiKeepAlive(++keepAliveSeq));
       }
     }, 10000);
 

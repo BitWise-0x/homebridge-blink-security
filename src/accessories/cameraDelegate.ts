@@ -82,6 +82,8 @@ interface ProxySession {
  */
 export const CONFIGURED_ACCESSORIES = new WeakSet<object>();
 
+const RMS_RELAY = /^immis:\/\/[^/]+\.rms\.blink\.amazon\.dev[:/]/;
+
 export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private readonly blinkCamera: BlinkCamera;
   private readonly log: Logger;
@@ -95,6 +97,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   controller?: CameraController;
   private pendingSessions = new Map<string, SessionInfo>();
   private proxySessions = new Map<string, ProxySession>();
+  private sessionOpens = new Map<string, Promise<void>>();
+  private rmsRelayWarned = false;
   private ongoingSessions = new Map<string, ChildProcess>();
   private streamTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private streamStartTimes = new Map<string, number>();
@@ -252,8 +256,23 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     };
 
     this.pendingSessions.set(request.sessionID, sessionInfo);
-    this.proxySessions.set(request.sessionID, { path: undefined });
+    const placeholder: ProxySession = { path: undefined };
+    this.proxySessions.set(request.sessionID, placeholder);
 
+    // Blink can take longer to hand out a liveview than HAP waits for this
+    // write (9 s), so the source opens in the background and startStream
+    // waits for it.
+    this.sessionOpens.set(
+      request.sessionID,
+      this.openSessionSource(request.sessionID, placeholder)
+    );
+    callback(undefined, response);
+  }
+
+  private async openSessionSource(
+    sessionID: string,
+    placeholder: ProxySession
+  ): Promise<void> {
     let liveViewURL: string | undefined;
     if (this.liveViewEnabled) {
       try {
@@ -276,26 +295,31 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     const proxy = liveViewURL
       ? await this.openLiveViewProxy(liveViewURL)
       : undefined;
-    // The accessory may have been torn down while the stream was requested;
-    // nothing would ever stop a proxy stored now.
-    if (this.destroyed) {
+    // HomeKit may have stopped the session, or the accessory been torn down,
+    // while the stream was requested; nothing would ever stop a proxy stored
+    // now.
+    if (!this.ownsSession(sessionID, placeholder)) {
       await proxy?.proxyServer?.stop().catch(() => undefined);
-      callback(undefined, response);
       return;
     }
     if (proxy) {
-      this.proxySessions.set(request.sessionID, proxy);
+      this.proxySessions.set(sessionID, proxy);
     } else {
       // No live view — save thumbnail to temp file as static fallback
       try {
         const thumbnail = await this.blinkCamera.getThumbnail();
-        if (thumbnail && thumbnail.length > 0) {
-          const tmpPath = join(
-            tmpdir(),
-            `blink-snapshot-${request.sessionID}.jpg`
-          );
+        if (
+          thumbnail &&
+          thumbnail.length > 0 &&
+          this.ownsSession(sessionID, placeholder)
+        ) {
+          const tmpPath = join(tmpdir(), `blink-snapshot-${sessionID}.jpg`);
           await writeFile(tmpPath, thumbnail);
-          this.proxySessions.set(request.sessionID, { path: tmpPath });
+          if (this.ownsSession(sessionID, placeholder)) {
+            this.proxySessions.set(sessionID, { path: tmpPath });
+          } else {
+            unlink(tmpPath).catch(() => {});
+          }
         }
       } catch (err) {
         this.log.warn(
@@ -303,8 +327,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         );
       }
     }
+  }
 
-    callback(undefined, response);
+  private ownsSession(sessionID: string, placeholder: ProxySession): boolean {
+    return !this.destroyed && this.proxySessions.get(sessionID) === placeholder;
   }
 
   async handleStreamRequest(
@@ -314,7 +340,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.log.debug(`${this.blinkCamera.name} - handleStreamRequest()`);
 
     if (request.type === this.hap.StreamRequestTypes.START) {
+      // startStream may still be waiting on Blink for the liveview; HAP
+      // times this write out at 9 s.
+      callback();
       await this.startStream(request.sessionID, request.video, request.audio);
+      return;
     } else if (request.type === this.hap.StreamRequestTypes.RECONFIGURE) {
       const v = request.video;
       if (!this.hideRoutineLogs) {
@@ -336,6 +366,17 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     video: VideoInfo,
     audio: AudioInfo
   ): Promise<void> {
+    const opening = this.sessionOpens.get(sessionID);
+    if (opening) {
+      this.sessionOpens.delete(sessionID);
+      await opening;
+      // Stopped by HomeKit or torn down while the liveview opened.
+      if (this.destroyed || !this.proxySessions.has(sessionID)) {
+        this.pendingSessions.delete(sessionID);
+        return;
+      }
+    }
+
     const sessionInfo = this.pendingSessions.get(sessionID);
     if (!sessionInfo) {
       return;
@@ -443,7 +484,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       // RTSPS via RTSP-to-MPEGTS proxy — the proxy handles RTSP negotiation,
       // strips interleaved framing and RTP headers, serves raw MPEG-TS over TCP.
       // Re-encode with libx264 to smooth bursty frame delivery from Blink XT
-      // and produce immediate keyframes (source has ~8s keyframe interval).
+      // and produce immediate keyframes (source has a 3-5s keyframe interval).
       // Use CRF for consistent quality instead of bitrate caps that starve the encoder.
       ffmpegArgs.push(
         '-hide_banner',
@@ -817,6 +858,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   }
 
   private async stopStream(sessionID: string): Promise<void> {
+    this.sessionOpens.delete(sessionID);
     this.streamRetries.delete(sessionID);
     this.sessionInfoCache.delete(sessionID);
     this.outputErrorSessions.delete(sessionID);
@@ -847,14 +889,14 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     const tmpPath = join(tmpdir(), `blink-snapshot-${sessionID}.jpg`);
     unlink(tmpPath).catch(() => {});
 
-    if (this.proxySessions.has(sessionID)) {
-      try {
-        const rtspProxy = this.proxySessions.get(sessionID);
-        await rtspProxy?.proxyServer?.stop();
-      } catch (e) {
-        this.log.error(`${this.blinkCamera.name} - ERROR:`, e);
-      }
-      this.proxySessions.delete(sessionID);
+    // Released before the await: a liveview still opening checks this entry
+    // to learn the session is gone and stops its own proxy.
+    const rtspProxy = this.proxySessions.get(sessionID);
+    this.proxySessions.delete(sessionID);
+    try {
+      await rtspProxy?.proxyServer?.stop();
+    } catch (e) {
+      this.log.error(`${this.blinkCamera.name} - ERROR:`, e);
     }
 
     if (this.ongoingSessions.has(sessionID)) {
@@ -926,6 +968,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     }
 
     this.pendingSessions.clear();
+    this.sessionOpens.clear();
     this.streamStartTimes.clear();
     this.streamRetries.clear();
     this.sessionInfoCache.clear();
@@ -1031,10 +1074,24 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private async openProxyFor(
     liveViewURL: string
   ): Promise<ProxySession | undefined> {
-    const urlRegex = /([a-z]+):\/\/([^:/]+)(?::[0-9]+)?(\/.*)/;
+    // Read before any await: a later liveview answer replaces it.
+    const token = this.blinkCamera.liveViewToken ?? '';
+    const urlRegex = /([a-z]+):\/\/([^:/]+)(?::([0-9]+))?(\/.*)/;
     const match = urlRegex.exec(liveViewURL);
+    const tlsPort = match?.[3] ? Number(match[3]) : 443;
+    if (RMS_RELAY.test(liveViewURL)) {
+      // Blink's RMS relays close the IMMI session right after the handshake.
+      const message = `${this.blinkCamera.name} - LiveView: Blink sent an RMS relay stream (not supported yet), serving the snapshot`;
+      if (this.rmsRelayWarned) {
+        this.log.debug(message);
+      } else {
+        this.rmsRelayWarned = true;
+        this.log.warn(message);
+      }
+      return undefined;
+    }
     if (match && liveViewURL.startsWith('immis')) {
-      const [, protocol, host, path] = match;
+      const [, protocol, host, , path] = match;
       // URL format: immis://HOST:443/CONNECTION_ID__IMDS_SERIAL?client_id=CAMERA_ID
       const pathWithoutQuery = path.split('?')[0].replace(/^\//, '');
       const connectionId = pathWithoutQuery.replace(/__.*$/, '');
@@ -1048,23 +1105,25 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       const proxyServer = await this.createImmiTunnel(
         listenPort,
         host,
+        tlsPort,
         clientId,
         connectionId,
-        serial
+        serial,
+        token
       );
       return { protocol, host, path, listenPort, proxyServer, isImmi: true };
     }
     if (match && liveViewURL.startsWith('rtsp')) {
       // The RTSPS proxy handles RTSP negotiation and serves MPEG-TS over
       // local TCP.
-      const [, protocol, host, path] = match;
+      const [, protocol, host, , path] = match;
       const [listenPort] = await reservePorts({ count: 1 });
       const proxyServer = new RtspToH264Proxy(
         listenPort,
         host,
         path,
         '0.0.0.0',
-        443,
+        tlsPort,
         this.log
       );
       // start() can fail after the TLS socket is open.
@@ -1084,18 +1143,21 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private async createImmiTunnel(
     listenPort: number,
     targetHost: string,
+    tlsPort: number,
     clientId: number,
     connectionId: string,
-    serial: string
+    serial: string,
+    token: string
   ): Promise<ImmiTunnel> {
     const proxyServer = new ImmiTunnel(
       listenPort,
       targetHost,
       '0.0.0.0',
-      443,
+      tlsPort,
       clientId,
       connectionId,
       serial,
+      token,
       this.log
     );
     await proxyServer.start();

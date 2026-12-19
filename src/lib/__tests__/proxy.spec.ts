@@ -5,6 +5,7 @@ import net from 'net';
 class FakeTlsSocket extends EventEmitter {
   destroyed = false;
   write = vi.fn();
+  pipe = vi.fn((dest: unknown) => dest);
   end = vi.fn();
   destroy = vi.fn(() => {
     this.destroyed = true;
@@ -24,7 +25,13 @@ vi.mock('tls', () => ({
   },
 }));
 
-import { RtspToH264Proxy, patOffset } from '../proxy.js';
+import {
+  ImmiTunnel,
+  RtspToH264Proxy,
+  buildImmiConnectionHeader,
+  immiKeepAlive,
+  patOffset,
+} from '../proxy.js';
 
 describe('RtspToH264Proxy failed start', () => {
   beforeEach(() => {
@@ -234,5 +241,59 @@ describe('RtspToH264Proxy hold limits', () => {
     await proxy.stop();
 
     expect(flushed(internals)).toBe(0);
+  });
+});
+
+describe('buildImmiConnectionHeader', () => {
+  it('writes the liveview token into the 64-byte token field', () => {
+    const header = buildImmiConnectionHeader(7, 'CONN', 'SERIAL', 'tok123');
+    expect(header.length).toBe(122);
+    expect(header.readUInt32BE(30)).toBe(64);
+    expect(header.subarray(34, 40).toString('utf-8')).toBe('tok123');
+    expect(header.subarray(40, 98).every(b => b === 0)).toBe(true);
+    expect(header.readUInt32BE(98)).toBe(16);
+  });
+
+  it('leaves the token field zeroed without a token', () => {
+    const header = buildImmiConnectionHeader(7, 'CONN', 'SERIAL');
+    expect(header.subarray(34, 98).every(b => b === 0)).toBe(true);
+  });
+
+  it('keeps an oversized token inside its field', () => {
+    const header = buildImmiConnectionHeader(7, 'CONN', 'S', 'x'.repeat(80));
+    expect(header.subarray(34, 98).toString('utf-8')).toBe('x'.repeat(64));
+    expect(header.readUInt32BE(98)).toBe(16);
+  });
+});
+
+describe('immiKeepAlive', () => {
+  it('carries its sequence number', () => {
+    const frame = immiKeepAlive(3);
+    expect([...frame]).toEqual([0x0a, 0, 0, 0, 3, 0, 0, 0, 0]);
+  });
+});
+
+describe('ImmiTunnel handshake', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends a keep-alive right after the header, then rising ones', async () => {
+    const tunnel = new ImmiTunnel(0, 'relay.example', '127.0.0.1', 8560, 7);
+    await tunnel.start();
+    const socket = sockets.last as FakeTlsSocket;
+    const writes = () => socket.write.mock.calls.map(([b]) => b as Buffer);
+
+    expect(writes()[0]).toHaveLength(122);
+    expect(writes()[1]).toEqual(immiKeepAlive(1));
+    expect(writes()[2]?.[0]).toBe(0x12);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(writes()).toContainEqual(immiKeepAlive(2));
+    await tunnel.stop();
   });
 });

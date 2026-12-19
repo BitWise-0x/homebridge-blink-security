@@ -496,6 +496,22 @@ describe('BlinkCamera.getLiveViewURL', () => {
     return { camera, log };
   }
 
+  it("keeps only the latest answer's liveview token", async () => {
+    const { camera } = makeLiveCamera({
+      server: 'immis://h/x',
+      liveview_token: 'tok123',
+    });
+    await camera.getLiveViewURL();
+    expect(camera.liveViewToken).toBe('tok123');
+
+    const blink = camera.blink as unknown as {
+      getCameraLiveView: ReturnType<typeof vi.fn>;
+    };
+    blink.getCameraLiveView.mockResolvedValue({ server: 'immis://h/y' });
+    await camera.getLiveViewURL();
+    expect(camera.liveViewToken).toBeUndefined();
+  });
+
   it('returns the stream address', async () => {
     const { camera, log } = makeLiveCamera({ server: 'immis://h/x' });
     await expect(camera.getLiveViewURL()).resolves.toBe('immis://h/x');
