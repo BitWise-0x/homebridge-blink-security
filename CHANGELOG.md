@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.0...v2.4.1) (2026-12-19)
+
+### Bug Fixes
+
+* **streaming:** use the liveview URL's port and answer HomeKit before Blink ([4e8f69e](https://github.com/BitWise-0x/homebridge-blink-security/commit/4e8f69e54b2998f19ca6cf1dd616683afcb19f1f))
+
 ## [2.4.1-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.0...v2.4.1-beta.1) (2026-12-19)
 
 ### Bug Fixes
