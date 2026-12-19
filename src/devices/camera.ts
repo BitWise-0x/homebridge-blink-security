@@ -47,6 +47,8 @@ export class BlinkCamera extends BlinkDevice {
   // The newest image actually served, kept apart from the per-URL cache so
   // clearing that cache (after a live view) never leaves nothing to show.
   private lastGoodThumbnail?: Buffer;
+  /** IMMI auth token from the latest liveview answer. */
+  liveViewToken?: string;
 
   constructor(data: HomescreenCamera, blink: Blink, isOwlDevice = false) {
     super(data);
@@ -413,6 +415,7 @@ export class BlinkCamera extends BlinkDevice {
     this.blink.log.debug(
       `${this.name} - LiveView response: server=${data?.server ? streamHost(data.server) : 'none'}, id=${data?.id ?? data?.command_id ?? 'none'}`
     );
+    this.liveViewToken = data?.liveview_token;
     if (!data?.server) {
       const reason = blinkReason(data);
       if (reason) {
