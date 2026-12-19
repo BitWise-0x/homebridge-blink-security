@@ -99,6 +99,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private proxySessions = new Map<string, ProxySession>();
   private sessionOpens = new Map<string, Promise<void>>();
   private rmsRelayWarned = false;
+  // After an RMS relay answer, a new live view request only wakes the camera
+  // and collides (409) with Blink's still-open session, so snapshots are
+  // served without asking until that session ends.
+  private rmsHoldUntil = 0;
   private ongoingSessions = new Map<string, ChildProcess>();
   private streamTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private streamStartTimes = new Map<string, number>();
@@ -115,6 +119,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   // re-probed without a Homebridge restart.
   private noAudioUntil = 0;
   private static readonly NO_AUDIO_HOLD_MS = 10 * 60 * 1000;
+  // Blink's liveview session length when its answer omits `duration`.
+  private static readonly DEFAULT_LIVEVIEW_SECONDS = 300;
   private lastForcedRefresh = 0;
   // Set by shutdown(). Async stream paths check it after every suspension
   // point so a retry parked in a sleep cannot resurrect ffmpeg children or
@@ -274,7 +280,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     placeholder: ProxySession
   ): Promise<void> {
     let liveViewURL: string | undefined;
-    if (this.liveViewEnabled) {
+    const rmsHold = Date.now() < this.rmsHoldUntil;
+    if (this.liveViewEnabled && !rmsHold) {
       try {
         liveViewURL = await this.blinkCamera.getLiveViewURL(30);
       } catch (err) {
@@ -287,6 +294,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     if (liveViewURL) {
       this.log.debug(
         `${this.blinkCamera.name} - LiveView: ${streamHost(liveViewURL)}`
+      );
+    } else if (rmsHold) {
+      this.log.debug(
+        `${this.blinkCamera.name} - LiveView: RMS relay hold, serving the snapshot`
       );
     } else {
       this.log.warn(`${this.blinkCamera.name} - LiveView: unavailable`);
@@ -1081,7 +1092,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     const tlsPort = match?.[3] ? Number(match[3]) : 443;
     if (RMS_RELAY.test(liveViewURL)) {
       // Blink's RMS relays close the IMMI session right after the handshake.
-      const message = `${this.blinkCamera.name} - LiveView: Blink sent an RMS relay stream (not supported yet), serving the snapshot`;
+      const sessionSeconds =
+        this.blinkCamera.liveViewDuration ??
+        BlinkCameraDelegate.DEFAULT_LIVEVIEW_SECONDS;
+      this.rmsHoldUntil = Date.now() + sessionSeconds * 1000;
+      const message = `${this.blinkCamera.name} - LiveView: Blink sent an RMS relay stream (not supported yet), serving snapshots until its ${sessionSeconds}s session ends`;
       if (this.rmsRelayWarned) {
         this.log.debug(message);
       } else {

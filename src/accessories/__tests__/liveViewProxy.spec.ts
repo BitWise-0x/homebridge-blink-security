@@ -62,14 +62,19 @@ interface Internals {
   retryStream: (id: string, v: unknown, a: unknown) => Promise<void>;
   startStream: (id: string, v: unknown, a: unknown) => Promise<void>;
   stopStream: (id: string) => Promise<void>;
+  openSessionSource: (id: string, placeholder: object) => Promise<void>;
   controller?: { forceStopStreamingSession: ReturnType<typeof vi.fn> };
   destroyed: boolean;
 }
+
+const RMS_TEST_URL =
+  'immis://1-2-3-4.123456789012.us-east-1.prod.rms.blink.amazon.dev:8560/CONN-ABCD__IMDS_123456789';
 
 function makeDelegate(liveViewURL?: string) {
   const camera = {
     name: 'Closet',
     getLiveViewURL: vi.fn().mockResolvedValue(liveViewURL),
+    getThumbnail: vi.fn().mockResolvedValue(undefined),
   } as unknown as BlinkCamera;
   const log = {
     info: vi.fn(),
@@ -134,10 +139,36 @@ describe('BlinkCameraDelegate live view proxies', () => {
     expect(proxies.clientIds).toEqual([7, 0]);
   });
 
+  it("skips live view requests until the RMS relay's session ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const { internals, camera } = makeDelegate(RMS_TEST_URL);
+      camera.liveViewDuration = 300;
+      const open = async (id: string) => {
+        const placeholder = {};
+        internals.proxySessions.set(id, placeholder);
+        await internals.openSessionSource(id, placeholder);
+      };
+
+      await open('s1');
+      await open('s2');
+      expect(camera.getLiveViewURL).toHaveBeenCalledOnce();
+
+      vi.advanceTimersByTime(299_000);
+      await open('s3');
+      expect(camera.getLiveViewURL).toHaveBeenCalledOnce();
+
+      vi.advanceTimersByTime(1_000);
+      await open('s4');
+      expect(camera.getLiveViewURL).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('serves the snapshot for an RMS relay without connecting', async () => {
     const { internals, log } = makeDelegate();
-    const url =
-      'immis://1-2-3-4.123456789012.us-east-1.prod.rms.blink.amazon.dev:8560/CONN-ABCD__IMDS_123456789';
+    const url = RMS_TEST_URL;
     await expect(internals.openLiveViewProxy(url)).resolves.toBeUndefined();
     await expect(internals.openLiveViewProxy(url)).resolves.toBeUndefined();
     expect(proxies.started).toEqual([]);
