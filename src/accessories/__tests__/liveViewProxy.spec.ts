@@ -59,6 +59,7 @@ interface Internals {
   proxySessions: Map<string, { isImmi?: boolean; isRtsp?: boolean }>;
   sessionInfoCache: Map<string, unknown>;
   sessionOpens: Map<string, Promise<void>>;
+  streamStartTimes: Map<string, number>;
   openLiveViewProxy: (url: string) => Promise<unknown>;
   retryStream: (id: string, v: unknown, a: unknown) => Promise<void>;
   startStream: (id: string, v: unknown, a: unknown) => Promise<void>;
@@ -567,5 +568,37 @@ describe('BlinkCameraDelegate stream start', () => {
 
     expect(internals.startStream).toHaveBeenCalledOnce();
     expect(callback).toHaveBeenCalledOnce();
+  });
+});
+
+describe('BlinkCameraDelegate stop log', () => {
+  function makeLoggingDelegate() {
+    const log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    } as unknown as Logger;
+    const delegate = new BlinkCameraDelegate(
+      { name: 'Closet' } as unknown as BlinkCamera,
+      log,
+      {} as unknown as HAP
+    );
+    return { internals: delegate as unknown as Internals, log };
+  }
+
+  it('logs the stop of a started stream with its length', async () => {
+    const { internals, log } = makeLoggingDelegate();
+    internals.streamStartTimes.set('s1', Date.now() - 4200);
+    await internals.stopStream('s1');
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringMatching(/^Closet - LiveView STOP \(streamed 4\.\ds\)$/)
+    );
+  });
+
+  it('logs no stop for a session that never started', async () => {
+    const { internals, log } = makeLoggingDelegate();
+    await internals.stopStream('s1');
+    expect(log.info).not.toHaveBeenCalled();
   });
 });

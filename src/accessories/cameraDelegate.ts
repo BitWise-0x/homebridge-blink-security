@@ -941,11 +941,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.noAudioStreamSessions.delete(sessionID);
     this.noVideoStreamSessions.delete(sessionID);
     const startTime = this.streamStartTimes.get(sessionID);
-    const elapsed = startTime
-      ? ((Date.now() - startTime) / 1000).toFixed(1)
-      : '?';
     this.streamStartTimes.delete(sessionID);
-    if (!this.hideRoutineLogs) {
+    // HomeKit also stops sessions it prepared and never started.
+    if (startTime && !this.hideRoutineLogs) {
+      const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       this.log.info(
         `${this.blinkCamera.name} - LiveView STOP (streamed ${elapsed}s)`
       );
