@@ -295,7 +295,7 @@ export class BlinkClient {
       if (TRANSIENT_NETWORK_ERROR.test(error.message)) {
         if (retryCount < 2) {
           const backoffMs = Math.pow(2, retryCount) * 1000;
-          this.log.warn(
+          this.log.debug(
             `Retrying ${method} ${resolvedPath} in ${backoffMs}ms: ${error.message}`
           );
           await sleep(backoffMs);

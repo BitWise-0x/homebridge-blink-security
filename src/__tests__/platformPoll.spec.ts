@@ -95,13 +95,20 @@ describe('BlinkSecurityPlatform poll loop', () => {
     expect(internals.pollTimer).toBeDefined();
   });
 
-  it('says which poll failed and when it runs again', async () => {
+  it('warns from the third failed poll in a row, with the next poll time', async () => {
     internals.blink = {
       refreshData: () =>
         Promise.reject(
           new AggregateError([], 'connect ECONNREFUSED 13.249.96.85:443')
         ),
     };
+
+    await internals.poll();
+    await internals.poll();
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith(
+      expect.stringContaining('Blink poll failed')
+    );
 
     await internals.poll();
 
@@ -111,5 +118,26 @@ describe('BlinkSecurityPlatform poll loop', () => {
         /^Blink poll failed, next poll in \d+s: connect ECONNREFUSED 13\.249\.96\.85:443$/
       )
     );
+  });
+
+  it('starts the failure count over after a poll succeeds', async () => {
+    const refreshData = vi.fn().mockRejectedValue(new Error('boom'));
+    internals.blink = {
+      refreshData,
+      networks: new Map(),
+      cameras: new Map(),
+      doorbells: new Map(),
+      sirens: new Map(),
+      unresolvedDevices: new Set(),
+    };
+
+    await internals.poll();
+    await internals.poll();
+    refreshData.mockResolvedValueOnce(undefined);
+    await internals.poll();
+    await internals.poll();
+    await internals.poll();
+
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
