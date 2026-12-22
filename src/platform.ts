@@ -33,6 +33,9 @@ import { SirenAccessory } from './accessories/siren.js';
 // timeout covers, and withTimeout does not cancel the work it bounds, so
 // firing first would only orphan a request the socket is still waiting on.
 const POLL_CYCLE_TIMEOUT_MS = 40000;
+// Failed polls in a row before the log warns; a lone failure recovers on the
+// next poll.
+const POLL_FAILURES_BEFORE_WARN = 3;
 // How long Blink must keep omitting a device, while still reporting others of
 // its kind, before the accessory is unregistered. One short or partial
 // response must not cost the user rooms, names, scenes and automations.
@@ -609,11 +612,14 @@ export class BlinkSecurityPlatform implements DynamicPlatformPlugin {
       }
     } catch (err) {
       this.pollBackoff.increment();
-      this.log.warn(
-        `Blink poll failed, next poll in ${Math.round(this.pollBackoff.delayMs / 1000)}s: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
+      const message = `Blink poll failed, next poll in ${Math.round(this.pollBackoff.delayMs / 1000)}s: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      if (this.pollBackoff.attempt >= POLL_FAILURES_BEFORE_WARN) {
+        this.log.warn(message);
+      } else {
+        this.log.debug(message);
+      }
     } finally {
       // In a finally so the loop re-arms on every path: a throw here would
       // otherwise end polling for good, since nothing else reschedules it.

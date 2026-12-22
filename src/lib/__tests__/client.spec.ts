@@ -288,6 +288,10 @@ describe('BlinkClient', () => {
       expect(result).toEqual({ ok: true });
       expect(sleep).toHaveBeenCalledTimes(2);
       expect(mockRequest).toHaveBeenCalledTimes(3);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.debug).toHaveBeenCalledWith(
+        expect.stringContaining('Retrying GET /test')
+      );
     });
 
     it('retries on a temporary DNS failure (EAI_AGAIN)', async () => {
