@@ -81,7 +81,7 @@ graph TD
     subgraph cloud["Blink Cloud"]
         auth["<b>OAuth 2.0 + PKCE</b><br>+ 2FA PIN · session persist"]
         api["<b>Blink REST API</b><br>immedia-semi.com"]
-        immi_srv["<b>IMMI Server</b><br>TLS :443"]
+        immi_srv["<b>IMMI Server</b><br>TLS"]
         rtsp_srv["<b>RTSP Server</b><br>TLS :443"]
     end
 
@@ -282,7 +282,7 @@ Automatically recompiles and restarts Homebridge on source changes:
 npm run watch
 ```
 
-This runs a local Homebridge instance in debug mode with the config at `./test/hbConfig/config.json`, which you create with your own platform block (the setup script uses BSD `sed`, so it runs on macOS). Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
+This runs a local Homebridge instance in debug mode with the config at `./test/hbConfig/config.json`, copied from `config-template.json` on first run; add your Blink username and password to its platform block. The template serves the Homebridge UI on port 8581 without a login. The setup script uses BSD `sed`, so it runs on macOS. Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
 
 ### Linting & Formatting
 
