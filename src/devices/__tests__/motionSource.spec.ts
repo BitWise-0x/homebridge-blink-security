@@ -113,6 +113,63 @@ describe('motion selection ignores non-motion media sources', () => {
     );
   });
 
+  // A clip recorded on request, or saved from a live view session, has source
+  // "liveview": someone was watching, nothing moved.
+  it('does not fire when the newest entry is a live view clip', async () => {
+    const blink = await makeArmedBlink([
+      mediaEntry({ source: 'liveview', created_at: secondsAgo(5) }),
+    ]);
+    await expect(blink.cameras.get(42)!.getMotionDetected()).resolves.toBe(
+      false
+    );
+    await expect(blink.getCameraLastMotion(100, 42)).resolves.toBeUndefined();
+  });
+
+  it('still fires for a motion clip that is older than a live view clip', async () => {
+    const blink = await makeArmedBlink([
+      mediaEntry({ id: 2, source: 'liveview', created_at: secondsAgo(5) }),
+      mediaEntry({ id: 1, source: 'pir', created_at: secondsAgo(20) }),
+    ]);
+    const entry = await blink.getCameraLastMotion(100, 42);
+    expect(entry?.id).toBe(1);
+    await expect(blink.cameras.get(42)!.getMotionDetected()).resolves.toBe(
+      true
+    );
+  });
+
+  it('still fires on a motion push while the newest clip is a live view', async () => {
+    const blink = await makeArmedBlink([
+      mediaEntry({ source: 'liveview', created_at: secondsAgo(5) }),
+    ]);
+    const camera = blink.cameras.get(42)!;
+    camera.notifyMotion(Date.now() - 2000);
+    await expect(camera.getMotionDetected()).resolves.toBe(true);
+  });
+
+  it('does not fire for a live view clip recorded just before a disarm', async () => {
+    const blink = await makeArmedBlink([
+      mediaEntry({ source: 'liveview', created_at: secondsAgo(10) }),
+    ]);
+    const network = blink.networks.get(100)!;
+    network.data = { ...network.data, armed: false };
+    network.disarmedAt = Date.now() - 5000;
+    await expect(blink.cameras.get(42)!.getMotionDetected()).resolves.toBe(
+      false
+    );
+  });
+
+  it.each(['pir', 'cv_motion', 'button_press', 'local_storage', 'other'])(
+    'still fires for a clip with source %s',
+    async source => {
+      const blink = await makeArmedBlink([
+        mediaEntry({ source, created_at: secondsAgo(5) }),
+      ]);
+      await expect(blink.cameras.get(42)!.getMotionDetected()).resolves.toBe(
+        true
+      );
+    }
+  );
+
   it('still fires for a plain motion clip', async () => {
     const blink = await makeArmedBlink([
       mediaEntry({ source: 'pir', created_at: secondsAgo(5) }),
@@ -134,49 +191,55 @@ describe('motion selection ignores non-motion media sources', () => {
 
   // Thumbnails still use the newest media of any kind: a snapshot entry's
   // thumbnail is a genuinely fresh image of the camera.
-  it('still offers a snapshot entry as the newest thumbnail', async () => {
-    const blink = await makeArmedBlink([
-      mediaEntry({
-        source: 'snapshot',
-        created_at: secondsAgo(5),
-        thumbnail: '/media/snapshot-summary.jpg',
-      }),
-    ]);
-    const camera = blink.cameras.get(42)!;
-    camera.data = { ...camera.data, updated_at: new Date().toISOString() };
-    camera.thumbnailCreatedAt = Date.now() - 60 * 60 * 1000;
-    await expect(blink.getCameraLastThumbnail(100, 42)).resolves.toBe(
-      '/media/snapshot-summary.jpg'
-    );
-  });
-
-  it('leaves doorbell press detection unaffected by a newer snapshot', async () => {
-    const press = new Date(Date.now() - 2000).toISOString();
-    const blink = await makeArmedBlink(
-      [
+  it.each(['snapshot', 'liveview'])(
+    'still offers a %s entry as the newest thumbnail',
+    async source => {
+      const blink = await makeArmedBlink([
         mediaEntry({
-          id: 2,
-          device: 'lotus',
-          source: 'snapshot',
-          created_at: secondsAgo(1),
+          source,
+          created_at: secondsAgo(5),
+          thumbnail: '/media/snapshot-summary.jpg',
         }),
-        mediaEntry({
-          id: 1,
-          device: 'lotus',
-          source: 'button_press',
-          created_at: press,
-        }),
-      ],
-      { doorbells: [makeDevice('lotus')] }
-    );
-    const pressEntry = await blink.getCameraLastPress(100, 42);
-    expect(pressEntry?.id).toBe(1);
+      ]);
+      const camera = blink.cameras.get(42)!;
+      camera.data = { ...camera.data, updated_at: new Date().toISOString() };
+      camera.thumbnailCreatedAt = Date.now() - 60 * 60 * 1000;
+      await expect(blink.getCameraLastThumbnail(100, 42)).resolves.toBe(
+        '/media/snapshot-summary.jpg'
+      );
+    }
+  );
 
-    const doorbell = blink.doorbells.get(42)!;
-    doorbell.lastDoorbellPress = Date.now() - 60 * 1000;
-    const onPress = vi.fn();
-    doorbell.onPress = onPress;
-    await expect(doorbell.checkForPress()).resolves.toBe(true);
-    expect(onPress).toHaveBeenCalledOnce();
-  });
+  it.each(['snapshot', 'liveview'])(
+    'leaves doorbell press detection unaffected by a newer %s',
+    async source => {
+      const press = new Date(Date.now() - 2000).toISOString();
+      const blink = await makeArmedBlink(
+        [
+          mediaEntry({
+            id: 2,
+            device: 'lotus',
+            source,
+            created_at: secondsAgo(1),
+          }),
+          mediaEntry({
+            id: 1,
+            device: 'lotus',
+            source: 'button_press',
+            created_at: press,
+          }),
+        ],
+        { doorbells: [makeDevice('lotus')] }
+      );
+      const pressEntry = await blink.getCameraLastPress(100, 42);
+      expect(pressEntry?.id).toBe(1);
+
+      const doorbell = blink.doorbells.get(42)!;
+      doorbell.lastDoorbellPress = Date.now() - 60 * 1000;
+      const onPress = vi.fn();
+      doorbell.onPress = onPress;
+      await expect(doorbell.checkForPress()).resolves.toBe(true);
+      expect(onPress).toHaveBeenCalledOnce();
+    }
+  );
 });
