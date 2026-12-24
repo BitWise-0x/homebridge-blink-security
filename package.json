@@ -65,7 +65,7 @@
   },
   "dependencies": {
     "@eneris/push-receiver": "^4.4.0",
-    "@homebridge/camera-utils": "^3.0.0",
+    "@homebridge/camera-utils": "^4.0.0",
     "axios": "^1.7.9",
     "ffmpeg-for-homebridge": "^2.1.1"
   },
