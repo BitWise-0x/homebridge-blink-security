@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.8](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.7...v2.4.8) (2026-12-24)
+
+### Bug Fixes
+
+* **deps:** update camera-utils to 4.0.0 ([fefb4bf](https://github.com/BitWise-0x/homebridge-blink-security/commit/fefb4bfe1c401088b96e9f89d31d7fc3c4bc9af6))
+
 ## [2.4.8-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.7...v2.4.8-beta.1) (2026-12-24)
 
 ### Bug Fixes
