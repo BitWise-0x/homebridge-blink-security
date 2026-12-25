@@ -33,6 +33,9 @@ class FakeCamera {
   status = 0;
   connections = 0;
   sendsAudio = false;
+  /** Packets of video before the first audio, 10 ms apart. */
+  audioAfter = Infinity;
+  audioPackets = 0;
   onOffer?: (reply: Reply) => void;
   reply?: Reply;
   replyTo?: (dialog: string, method: string) => void;
@@ -144,7 +147,8 @@ class FakeCamera {
       }
       sequence++;
       videoTrack.writeRtp(packet(sequence, 3000, 'video'));
-      if (this.sendsAudio) {
+      if (this.sendsAudio || sequence > this.audioAfter) {
+        this.audioPackets++;
         audioTrack.writeRtp(packet(sequence, 960, 'audio'));
       }
     }, 10);
@@ -351,6 +355,38 @@ describe('WebRtcStream', () => {
       ', transcoding true, transcoding_reason codec_mismatch'
     );
     expect(lines).toContain(', text camera x busy');
+  });
+
+  it('extends a session Blink is about to end', async () => {
+    await open().start();
+    camera.reply!('stream_duration_warning', { warning_timeout: 10 });
+    await vi.waitFor(() =>
+      expect(camera.methods()).toContain('extend_stream_duration')
+    );
+    expect(camera.messages.at(-1)!.body).toEqual({
+      doorbot_id: DEVICE_ID,
+      session_id: 'session-1',
+    });
+  });
+
+  it.each([
+    [10, true],
+    [6, false],
+  ])('reports close code %i with timeUp %s', async (code, timeUp) => {
+    await open().start();
+    const ended = new Promise<boolean>(resolve => {
+      stream.onEnded = (_reason, up) => resolve(up);
+    });
+    camera.reply!('close', { reason: { code, text: 'answered_timeout' } });
+    await expect(ended).resolves.toBe(timeUp);
+  });
+
+  it('waits for audio that starts after the video', async () => {
+    camera.audioAfter = 80;
+    await open(true).start();
+    expect(stream.hasAudio).toBe(true);
+    // The first packet ends the wait; the full two seconds send over 100.
+    expect(camera.audioPackets).toBeLessThan(50);
   });
 
   it('answers a ping', async () => {

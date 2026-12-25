@@ -10,12 +10,13 @@ import {
 
 import { reservePorts } from '@homebridge/camera-utils';
 
-import { logSafe, sleep, withTimeout } from './utils.js';
+import { logSafe, withTimeout } from './utils.js';
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const ANSWER_TIMEOUT_MS = 12_000;
 const FIRST_VIDEO_MS = 10_000;
-const FIRST_AUDIO_MS = 500;
+// Audio has started up to half a second after the video.
+const FIRST_AUDIO_MS = 2_000;
 // HomeKit can prepare a view and never start or stop it, and pings would keep
 // the camera streaming.
 const UNUSED_MS = 30_000;
@@ -26,6 +27,8 @@ const VIDEO_STALL_MS = 10_000;
 const DEFAULT_PING_SECONDS = 10;
 const KEYFRAME_INTERVAL_MS = 4_000;
 const MAX_QUEUED_CANDIDATES = 64;
+// Blink's close code for a session that reached its full length.
+const SESSION_OVER_CODE = 10;
 
 const VIDEO_PAYLOAD_TYPE = 96;
 const AUDIO_PAYLOAD_TYPE = 111;
@@ -144,10 +147,11 @@ function h264Parameters(sdp: string): string | undefined {
  * A camera's WebRTC live view, handed to ffmpeg as RTP on local UDP ports.
  *
  * Call start(), spawn ffmpeg with `inputSdp` on its stdin, then forward().
- * `onEnded` reports a session that ended on its own, never one stop() ended.
+ * `onEnded` reports a session that ended on its own, never one stop() ended;
+ * `timeUp` means it ran as long as Blink allows.
  */
 export class WebRtcStream {
-  onEnded?: (reason: string) => void;
+  onEnded?: (reason: string, timeUp: boolean) => void;
 
   private readonly endpoint: SignallingEndpoint;
   private readonly audio: boolean;
@@ -253,11 +257,14 @@ export class WebRtcStream {
       if (this.videoPackets === 0) {
         await this.waitFor('WebRTC video', FIRST_VIDEO_MS);
       }
-      // Ring's servers, which Blink shares, cut a session that never sends
-      // this after about a minute.
+      // Ring's clients, whose signalling this is, send it to stay connected.
       this.send('activate_session', {});
       if (this.audio && this.audioPackets === 0) {
-        await sleep(FIRST_AUDIO_MS);
+        // A camera without audio still streams; an ended session is caught
+        // below.
+        await this.waitFor('WebRTC audio', FIRST_AUDIO_MS).catch(
+          () => undefined
+        );
       }
       if (this.ended) {
         throw new Error('ended while starting');
@@ -325,7 +332,7 @@ export class WebRtcStream {
   }
 
   /** The far side ended the session, or it stopped delivering. */
-  private end(reason: string): void {
+  private end(reason: string, timeUp = false): void {
     if (this.ended) {
       return;
     }
@@ -333,7 +340,7 @@ export class WebRtcStream {
     this.waiting?.reject(new Error(reason));
     void this.stop();
     if (this.started) {
-      this.onEnded?.(reason);
+      this.onEnded?.(reason, timeUp);
     }
   }
 
@@ -420,8 +427,8 @@ export class WebRtcStream {
           this.waiting?.resolve();
         }
         this.watchVideo();
-      } else {
-        this.audioPackets++;
+      } else if (this.audioPackets++ === 0 && this.videoPackets > 0) {
+        this.waiting?.resolve();
       }
       if (!this.forwarding) {
         return;
@@ -533,8 +540,16 @@ export class WebRtcStream {
       case 'ping':
         this.send('pong', {});
         break;
+      case 'stream_duration_warning':
+        // Unanswered, it ends the session ten seconds later.
+        this.send('extend_stream_duration', {});
+        break;
       case 'close':
-        this.end(`closed by Blink (${closeReason(body.reason)})`);
+        this.end(
+          `closed by Blink (${closeReason(body.reason)})`,
+          (body.reason as { code?: unknown } | undefined)?.code ===
+            SESSION_OVER_CODE
+        );
         break;
     }
   }

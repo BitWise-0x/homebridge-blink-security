@@ -417,23 +417,41 @@ export class BlinkCamera extends BlinkDevice {
   }
 
   /**
+   * Whether live views go straight to WebRTC. Kept in the accessory cache:
+   * after a liveview request Blink refuses WebRTC until that session ends.
+   */
+  get prefersWebRtc(): boolean {
+    return this._context.webRtc === true && this.signallingId !== undefined;
+  }
+
+  set prefersWebRtc(value: boolean) {
+    this._context.webRtc = value;
+  }
+
+  private get signallingId(): number | undefined {
+    const id = this.data.ring_device_id;
+    return Number.isSafeInteger(id) && id ? id : undefined;
+  }
+
+  /** Where to signal for a WebRTC live view, unless the camera is offline. */
+  async signallingEndpoint(): Promise<SignallingEndpoint | undefined> {
+    const deviceId = this.signallingId;
+    return deviceId === undefined || this.data.status === 'offline'
+      ? undefined
+      : this.blink.api.getSignallingEndpoint(deviceId);
+  }
+
+  /**
    * Where to signal for a WebRTC live view after Blink refused a stream
    * address, or undefined when that is not how this camera streams.
    */
   async webRtcEndpoint(
     refusal: unknown
   ): Promise<SignallingEndpoint | undefined> {
-    const deviceId = this.data.ring_device_id;
-    if (
-      !(refusal instanceof BlinkHttpError) ||
-      refusal.code !== LIVE_VIEW_OFFLINE_CODE ||
-      this.data.status === 'offline' ||
-      !Number.isSafeInteger(deviceId) ||
-      !deviceId
-    ) {
-      return undefined;
-    }
-    return this.blink.api.getSignallingEndpoint(deviceId);
+    return refusal instanceof BlinkHttpError &&
+      refusal.code === LIVE_VIEW_OFFLINE_CODE
+      ? this.signallingEndpoint()
+      : undefined;
   }
 
   /** The stream address of a liveview answer, logging why when there is none. */

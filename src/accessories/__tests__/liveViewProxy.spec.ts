@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const proxies = vi.hoisted(() => ({
   started: [] as string[],
@@ -56,6 +56,7 @@ const webRtc = vi.hoisted(() => ({
     options: { audio: boolean };
   }[],
   fail: false,
+  failCode: 27,
   hang: false,
 }));
 
@@ -74,7 +75,7 @@ vi.mock('../../lib/webrtc.js', () => ({
 
     async start(): Promise<void> {
       if (webRtc.fail) {
-        throw new Error('closed by Blink (code 27)');
+        throw new Error(`closed by Blink (code ${webRtc.failCode})`);
       }
       if (webRtc.hang) {
         await new Promise((_resolve, reject) => {
@@ -114,8 +115,20 @@ interface Internals {
 const RMS_TEST_URL =
   'immis://1-2-3-4.123456789012.us-east-1.prod.rms.blink.amazon.dev:8560/CONN-ABCD__IMDS_123456789';
 
-function makeDelegate(liveViewURL?: string) {
+function makeDelegate(liveViewURL?: string, signals = false) {
+  let prefersWebRtc = false;
   const camera = {
+    get prefersWebRtc() {
+      return prefersWebRtc && signals;
+    },
+    set prefersWebRtc(value: boolean) {
+      prefersWebRtc = value;
+    },
+    signallingEndpoint: vi.fn().mockResolvedValue({
+      url: 'wss://signalling.example/ws',
+      headers: {},
+      deviceId: 4711,
+    }),
     name: 'Closet',
     getLiveViewURL: vi.fn().mockResolvedValue(liveViewURL),
     webRtcEndpoint: vi.fn().mockResolvedValue(undefined),
@@ -638,6 +651,7 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
   beforeEach(() => {
     webRtc.streams = [];
     webRtc.fail = false;
+    webRtc.failCode = 27;
     webRtc.hang = false;
   });
 
@@ -660,6 +674,102 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
     expect(log.warn).toHaveBeenCalledWith(
       expect.stringContaining('closed by Blink (code 27)')
     );
+  });
+
+  describe('for a camera Blink moved to an RMS relay', () => {
+    function makeRelayDelegate() {
+      const made = makeDelegate(RMS_TEST_URL, true);
+      made.camera.liveViewDuration = 300;
+      const open = async () => {
+        const placeholder = {};
+        made.internals.proxySessions.set('s1', placeholder);
+        await made.internals.openSessionSource('s1', placeholder);
+        return made.internals.proxySessions.get('s1');
+      };
+      return { ...made, open };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('streams the next view over WebRTC, without a request', async () => {
+      const { camera, log, open } = makeRelayDelegate();
+      await expect(open()).resolves.toEqual({});
+      expect(camera.prefersWebRtc).toBe(true);
+      expect(log.warn).not.toHaveBeenCalled();
+
+      await expect(open()).resolves.toMatchObject({ isWebRtc: true });
+      expect(camera.getLiveViewURL).toHaveBeenCalledOnce();
+    });
+
+    it('keeps WebRTC while the unused relay session blocks it', async () => {
+      const { camera, open } = makeRelayDelegate();
+      await open();
+      webRtc.fail = true;
+      for (let i = 0; i < 5; i++) {
+        await open();
+      }
+      expect(camera.prefersWebRtc).toBe(true);
+      expect(camera.getLiveViewURL).toHaveBeenCalledOnce();
+    });
+
+    it('asks for a stream address again once WebRTC keeps failing', async () => {
+      const { camera, open } = makeRelayDelegate();
+      await open();
+      vi.setSystemTime(Date.now() + 300_000);
+      webRtc.fail = true;
+      await open();
+      await open();
+      webRtc.fail = false;
+      await open();
+      webRtc.fail = true;
+      await open();
+      await open();
+      expect(camera.prefersWebRtc).toBe(true);
+      await open();
+      expect(camera.prefersWebRtc).toBe(false);
+
+      await open();
+      expect(camera.getLiveViewURL).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps WebRTC while the camera is watched elsewhere', async () => {
+      const { camera, open } = makeRelayDelegate();
+      camera.prefersWebRtc = true;
+      webRtc.fail = true;
+      webRtc.failCode = 41;
+      for (let i = 0; i < 4; i++) {
+        await open();
+      }
+      expect(camera.prefersWebRtc).toBe(true);
+      expect(camera.getLiveViewURL).not.toHaveBeenCalled();
+    });
+
+    it('requests no liveview during the relay session', async () => {
+      const { camera, open } = makeRelayDelegate();
+      await open();
+      vi.mocked(camera.signallingEndpoint).mockRejectedValue(new Error('no'));
+      await open();
+      expect(camera.getLiveViewURL).toHaveBeenCalledOnce();
+
+      vi.setSystemTime(Date.now() + 300_000);
+      await open();
+      expect(camera.getLiveViewURL).toHaveBeenCalledTimes(2);
+    });
+
+    it('refreshes the thumbnail after a view', async () => {
+      const { internals, camera, open } = makeRelayDelegate();
+      camera.prefersWebRtc = true;
+      await open();
+      internals.streamStartTimes.set('s1', Date.now());
+      await internals.stopStream('s1');
+      expect(camera.blink.liveViewEnded).toHaveBeenCalledWith('7:s1', camera);
+    });
   });
 
   it('reopens on retry', async () => {

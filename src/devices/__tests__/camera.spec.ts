@@ -553,6 +553,23 @@ describe('BlinkCamera.webRtcEndpoint', () => {
     return { camera, getSignallingEndpoint };
   }
 
+  it('remembers a WebRTC camera in its context', () => {
+    const { camera } = makeRingCamera(4711);
+    expect(camera.prefersWebRtc).toBe(false);
+    camera.prefersWebRtc = true;
+    expect(camera.context.webRtc).toBe(true);
+
+    const { camera: restored } = makeRingCamera(4711);
+    restored.context = { webRtc: true };
+    expect(restored.prefersWebRtc).toBe(true);
+  });
+
+  it('prefers no WebRTC without a Ring ID', () => {
+    const { camera } = makeRingCamera(undefined);
+    camera.prefersWebRtc = true;
+    expect(camera.prefersWebRtc).toBe(false);
+  });
+
   it("signals to the camera's Ring ID when Blink calls it offline", async () => {
     const { camera } = makeRingCamera(4711);
     await expect(camera.webRtcEndpoint(refusal(1929))).resolves.toMatchObject({

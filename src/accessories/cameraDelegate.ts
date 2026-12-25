@@ -99,6 +99,7 @@ function sourceHost(source: LiveViewSource): string {
  */
 export const CONFIGURED_ACCESSORIES = new WeakSet<object>();
 
+const WEBRTC_BUSY = /\(code 41\b/;
 const RMS_RELAY = /^immis:\/\/[^/]+\.rms\.blink\.amazon\.dev[:/]/;
 
 export class BlinkCameraDelegate implements CameraStreamingDelegate {
@@ -124,6 +125,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   // and collides (409) with Blink's still-open session, so snapshots are
   // served without asking until that session ends.
   private rmsHoldUntil = 0;
+  private webRtcFailures = 0;
   private ongoingSessions = new Map<string, ChildProcess>();
   private streamTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private streamStartTimes = new Map<string, number>();
@@ -144,6 +146,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private static readonly NO_AUDIO_HOLD_MS = 10 * 60 * 1000;
   // Blink's liveview session length when its answer omits `duration`.
   private static readonly DEFAULT_LIVEVIEW_SECONDS = 300;
+  private static readonly MAX_WEBRTC_FAILURES = 3;
   private lastForcedRefresh = 0;
   // Set by shutdown(). Async stream paths check it after every suspension
   // point so a retry parked in a sleep cannot resurrect ffmpeg children or
@@ -304,7 +307,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     placeholder: ProxySession
   ): Promise<void> {
     let source: LiveViewSource | undefined;
-    const rmsHold = Date.now() < this.rmsHoldUntil;
+    const rmsHold =
+      !this.blinkCamera.prefersWebRtc && Date.now() < this.rmsHoldUntil;
     if (this.liveViewEnabled && !rmsHold) {
       this.liveViewSessions.add(sessionID);
       this.blinkCamera.blink.liveViewStarted(
@@ -367,17 +371,27 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private async requestLiveView(
     failure: string
   ): Promise<LiveViewSource | undefined> {
+    const noSignIn = (cause: unknown) => {
+      this.log.warn(
+        `${this.blinkCamera.name} - LiveView: no WebRTC sign-in: ${describeError(cause)}`
+      );
+      return undefined;
+    };
+    if (this.blinkCamera.prefersWebRtc) {
+      const endpoint = await this.blinkCamera
+        .signallingEndpoint()
+        .catch(noSignIn);
+      // A liveview request now would only collide with the open relay session.
+      if (endpoint || Date.now() < this.rmsHoldUntil) {
+        return endpoint;
+      }
+    }
     try {
       return await this.blinkCamera.getLiveViewURL(30);
     } catch (err) {
       const endpoint = await this.blinkCamera
         .webRtcEndpoint(err)
-        .catch((cause: unknown) => {
-          this.log.warn(
-            `${this.blinkCamera.name} - LiveView: no WebRTC sign-in: ${describeError(cause)}`
-          );
-          return undefined;
-        });
+        .catch(noSignIn);
       if (!endpoint) {
         this.log.warn(
           `${this.blinkCamera.name} - ${failure}: ${describeError(err)}`
@@ -782,10 +796,18 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         );
         return;
       }
-      webRtc.onEnded = reason => {
-        if (this.sessionInfoCache.has(sessionID) && !this.destroyed) {
-          this.retryOrStop(sessionID, video, audio, `LiveView lost: ${reason}`);
+      webRtc.onEnded = (reason, timeUp) => {
+        if (!this.sessionInfoCache.has(sessionID) || this.destroyed) {
+          return;
         }
+        if (timeUp) {
+          this.log.info(
+            `${this.blinkCamera.name} - LiveView reached Blink's time limit, stopping`
+          );
+          this.forceStop(sessionID);
+          return;
+        }
+        this.retryOrStop(sessionID, video, audio, `LiveView lost: ${reason}`);
       };
       ffmpegVideo.stdin?.on('error', () => {
         // EPIPE expected when FFmpeg exits before it reads the SDP
@@ -1091,7 +1113,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     const session = this.proxySessions.get(sessionID);
     const hadLiveView = session?.proxyServer !== undefined;
     // Blink refuses new thumbnails to the cameras that stream over WebRTC.
-    const takesThumbnails = !session?.isWebRtc;
+    const takesThumbnails =
+      !session?.isWebRtc || this.blinkCamera.prefersWebRtc;
 
     // Clean up temp snapshot file if it exists
     const tmpPath = join(tmpdir(), `blink-snapshot-${sessionID}.jpg`);
@@ -1335,10 +1358,12 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       if (!wanted()) {
         return undefined;
       }
+      this.countWebRtcFailure(err);
       throw err;
     } finally {
       this.openingStreams.delete(sessionID);
     }
+    this.webRtcFailures = 0;
     const { protocol, host } = new URL(endpoint.url);
     return {
       protocol: protocol.replace(':', ''),
@@ -1346,6 +1371,22 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       proxyServer,
       isWebRtc: true,
     };
+  }
+
+  /** Ask Blink for a stream address again once WebRTC keeps failing. */
+  private countWebRtcFailure(err: unknown): void {
+    // Blink refuses WebRTC while an unused relay session is open or someone
+    // watches in the Blink app.
+    if (
+      Date.now() < this.rmsHoldUntil ||
+      WEBRTC_BUSY.test(describeError(err))
+    ) {
+      return;
+    }
+    if (++this.webRtcFailures >= BlinkCameraDelegate.MAX_WEBRTC_FAILURES) {
+      this.webRtcFailures = 0;
+      this.blinkCamera.prefersWebRtc = false;
+    }
   }
 
   private async openProxyFor(
@@ -1362,6 +1403,13 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         this.blinkCamera.liveViewDuration ??
         BlinkCameraDelegate.DEFAULT_LIVEVIEW_SECONDS;
       this.rmsHoldUntil = Date.now() + sessionSeconds * 1000;
+      this.blinkCamera.prefersWebRtc = true;
+      if (this.blinkCamera.prefersWebRtc) {
+        this.log.info(
+          `${this.blinkCamera.name} - LiveView: switching to WebRTC. Live views show a snapshot until Blink's ${sessionSeconds}s relay session ends`
+        );
+        return undefined;
+      }
       const message = `${this.blinkCamera.name} - LiveView: Blink sent an RMS relay stream (not supported yet), serving snapshots until its ${sessionSeconds}s session ends`;
       if (this.rmsRelayWarned) {
         this.log.debug(message);

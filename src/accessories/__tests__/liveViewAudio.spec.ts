@@ -536,7 +536,8 @@ describe('WebRTC live view', () => {
       inputSdp: 'v=0',
       forward: vi.fn(),
       stop: vi.fn().mockResolvedValue(undefined),
-      onEnded: undefined as ((reason: string) => void) | undefined,
+      onEnded: undefined as
+        ((reason: string, timeUp: boolean) => void) | undefined,
       ...stream,
     };
     made.internals.pendingSessions.set('s1', sessionInfo());
@@ -573,6 +574,16 @@ describe('WebRTC live view', () => {
     expect(spawned.calls[1].args.join(' ')).toContain('-c:a libopus -i pipe:0');
   });
 
+  it("ends the view, without a retry, at Blink's time limit", async () => {
+    const { internals, proxyServer } = primeWebRtc(false);
+    const forceStop = vi.fn();
+    Object.assign(internals, { forceStop });
+    await internals.startStream('s1', VIDEO, AUDIO);
+    proxyServer.onEnded!('closed by Blink', true);
+    expect(forceStop).toHaveBeenCalledWith('s1');
+    expect(internals.retryStream).not.toHaveBeenCalled();
+  });
+
   it('retries a stream that ended before HomeKit started it', async () => {
     const { internals, proxyServer } = primeWebRtc(false, { isAlive: false });
     await internals.startStream('s1', VIDEO, AUDIO);
@@ -585,7 +596,7 @@ describe('WebRTC live view', () => {
     const { internals, proxyServer } = primeWebRtc(false);
     await internals.startStream('s1', VIDEO, AUDIO);
     for (let i = 0; i < 3; i++) {
-      proxyServer.onEnded!('closed by Blink');
+      proxyServer.onEnded!('closed by Blink', false);
     }
     expect(internals.retryStream).toHaveBeenCalledTimes(2);
     expect(
@@ -598,7 +609,7 @@ describe('WebRTC live view', () => {
     const { internals, proxyServer } = primeWebRtc(false);
     await internals.startStream('s1', VIDEO, AUDIO);
     internals.retryingSessions.add('s1');
-    proxyServer.onEnded!('closed by Blink');
+    proxyServer.onEnded!('closed by Blink', false);
     expect(internals.retryStream).not.toHaveBeenCalled();
     expect(internals.streamRetries.has('s1')).toBe(false);
   });
