@@ -32,6 +32,22 @@ import { CookieJar } from './cookies.js';
 // Extract OAuth hostname for cookie domain matching
 const OAUTH_DOMAIN = new URL(OAUTH_BASE_URL).hostname;
 
+/** The account's user ID, a claim of the access token. */
+function tokenUserId(token: string): string {
+  let userId: unknown;
+  try {
+    userId = JSON.parse(
+      Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')
+    ).user_id;
+  } catch {
+    // reported below
+  }
+  if (!/^\d+$/.test(String(userId))) {
+    throw new Error('The Blink access token names no user');
+  }
+  return String(userId);
+}
+
 // --- Types ---
 
 export type AuthState =
@@ -293,6 +309,24 @@ export class BlinkAuthClient {
     }
 
     return this._session.accessToken;
+  }
+
+  /** Request headers for Blink's WebRTC signalling server. */
+  async getSignallingHeaders(): Promise<Record<string, string>> {
+    const token = await this.getAccessToken();
+    const userId = tokenUserId(token);
+    const client = crypto
+      .createHash('sha256')
+      .update(`${this._hardwareId}${userId}`)
+      .digest('hex');
+    return {
+      'X-Sig-API-Version': '4.1',
+      'X-Sig-Client-ID': `blink_android-${client}`,
+      'X-Sig-Auth-Type': 'blink_oauth',
+      'X-App-Correlation-ID': crypto.randomUUID(),
+      'User-Agent': OAUTH_TOKEN_USER_AGENT,
+      Authorization: `Bearer ${token}`,
+    };
   }
 
   // --- Full Authentication Flow ---

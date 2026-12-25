@@ -18,6 +18,8 @@ export const OAUTH_CODE_CHALLENGE_METHOD = 'S256';
 export const BLINK_API_HOST = 'immedia-semi.com';
 export const BLINK_API_DEFAULT_REGION = 'prod';
 export const BLINK_TIER_INFO_PATH = '/api/v1/users/tier_info';
+export const BLINK_SIGNALLING_URL =
+  'wss://api.prod.signalling.blink.amazon.dev/ws';
 
 export function getRegionBaseURL(region: string): string {
   return `https://rest-${region}.${BLINK_API_HOST}`;

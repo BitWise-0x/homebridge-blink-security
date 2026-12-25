@@ -48,6 +48,7 @@ import {
 } from '../lib/streamAddress.js';
 import { logSafe, sleep, streamHost } from '../lib/utils.js';
 import { describeError } from '../lib/client.js';
+import type { SignallingEndpoint, WebRtcStream } from '../lib/webrtc.js';
 
 interface SessionInfo {
   address: string;
@@ -68,9 +69,23 @@ interface ProxySession {
   protocol?: string;
   host?: string;
   listenPort?: number;
-  proxyServer?: ImmiTunnel | RtspToH264Proxy;
+  proxyServer?: ImmiTunnel | RtspToH264Proxy | WebRtcStream;
   isImmi?: boolean;
   isRtsp?: boolean;
+  isWebRtc?: boolean;
+}
+
+/** What Blink answered a live view request with. */
+type LiveViewSource = string | SignallingEndpoint;
+
+/** The session a live view is opened for, and whether it still wants one. */
+interface Opening {
+  sessionID: string;
+  wanted: () => boolean;
+}
+
+function sourceHost(source: LiveViewSource): string {
+  return streamHost(typeof source === 'string' ? source : source.url);
 }
 
 /**
@@ -99,6 +114,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private pendingSessions = new Map<string, SessionInfo>();
   private proxySessions = new Map<string, ProxySession>();
   private sessionOpens = new Map<string, Promise<void>>();
+  // WebRTC streams still starting, which can take Blink half a minute.
+  private openingStreams = new Map<string, WebRtcStream>();
   // Sessions that asked Blink for a live view, reported to it until they stop.
   private liveViewSessions = new Set<string>();
   private rmsRelayWarned = false;
@@ -285,7 +302,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     sessionID: string,
     placeholder: ProxySession
   ): Promise<void> {
-    let liveViewURL: string | undefined;
+    let source: LiveViewSource | undefined;
     const rmsHold = Date.now() < this.rmsHoldUntil;
     if (this.liveViewEnabled && !rmsHold) {
       this.liveViewSessions.add(sessionID);
@@ -293,18 +310,12 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         this.liveViewKey(sessionID),
         LIVE_VIEW_PENDING
       );
-      try {
-        liveViewURL = await this.blinkCamera.getLiveViewURL(30);
-      } catch (err) {
-        this.log.warn(
-          `${this.blinkCamera.name} - LiveView request failed: ${describeError(err)}`
-        );
-      }
+      source = await this.requestLiveView('LiveView request failed');
     }
 
-    if (liveViewURL) {
+    if (source) {
       this.log.debug(
-        `${this.blinkCamera.name} - LiveView: ${streamHost(liveViewURL)}`
+        `${this.blinkCamera.name} - LiveView: ${sourceHost(source)}`
       );
     } else if (rmsHold) {
       this.log.debug(
@@ -314,13 +325,14 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       this.log.warn(`${this.blinkCamera.name} - LiveView: unavailable`);
     }
 
-    const proxy = liveViewURL
-      ? await this.openLiveViewProxy(liveViewURL)
+    const wanted = () => this.ownsSession(sessionID, placeholder);
+    const proxy = source
+      ? await this.openLiveViewProxy(source, { sessionID, wanted })
       : undefined;
     // HomeKit may have stopped the session, or the accessory been torn down,
     // while the stream was requested; nothing would ever stop a proxy stored
     // now.
-    if (!this.ownsSession(sessionID, placeholder)) {
+    if (!wanted()) {
       await proxy?.proxyServer?.stop().catch(() => undefined);
       return;
     }
@@ -348,6 +360,29 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
           `${this.blinkCamera.name} - Thumbnail fallback failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+    }
+  }
+
+  private async requestLiveView(
+    failure: string
+  ): Promise<LiveViewSource | undefined> {
+    try {
+      return await this.blinkCamera.getLiveViewURL(30);
+    } catch (err) {
+      const endpoint = await this.blinkCamera
+        .webRtcEndpoint(err)
+        .catch((cause: unknown) => {
+          this.log.warn(
+            `${this.blinkCamera.name} - LiveView: no WebRTC sign-in: ${describeError(cause)}`
+          );
+          return undefined;
+        });
+      if (!endpoint) {
+        this.log.warn(
+          `${this.blinkCamera.name} - ${failure}: ${describeError(err)}`
+        );
+      }
+      return endpoint;
     }
   }
 
@@ -438,6 +473,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
 
     const ffmpegArgs: string[] = [];
 
+    const webRtc = rtspProxy?.isWebRtc
+      ? (rtspProxy.proxyServer as WebRtcStream)
+      : undefined;
+
     // IMMI and RTSP XT streams both carry audio inside the MPEG-TS; the static
     // fallback has none. Audio output is opt-in via config because some camera
     // privacy settings send malformed audio metadata (0 channels) that stalls
@@ -448,26 +487,46 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       this.audioEnabled &&
       !this.audioDisabledSessions.has(sessionID) &&
       Date.now() >= this.noAudioUntil &&
-      !!rtspProxy?.proxyServer;
+      !!rtspProxy?.proxyServer &&
+      (!webRtc || webRtc.hasAudio);
 
-    if (rtspProxy?.isImmi && rtspProxy.proxyServer) {
-      // IMMI protocol — MPEG-TS input from local tunnel
+    if ((rtspProxy?.isImmi && rtspProxy.proxyServer) || webRtc) {
+      // IMMI protocol — MPEG-TS input from local tunnel; WebRTC — RTP on
+      // local ports, described by the SDP on stdin
       ffmpegArgs.push(
         '-hide_banner',
         '-loglevel',
         'warning',
-        '-analyzeduration',
-        '2000000',
-        '-probesize',
-        '262144',
+        // A 2K view joined between keyframes outruns the smaller limits, and
+        // ffmpeg exits without a picture size.
+        ...(webRtc
+          ? [
+              '-analyzeduration',
+              '5000000',
+              '-probesize',
+              '5000000',
+              '-fpsprobesize',
+              '0',
+            ]
+          : ['-analyzeduration', '2000000', '-probesize', '262144']),
         '-fflags',
         '+genpts+discardcorrupt',
         '-err_detect',
         'ignore_err',
         '-flags',
         'low_delay',
-        '-f',
-        'mpegts',
+        ...(webRtc
+          ? [
+              '-protocol_whitelist',
+              'pipe,udp,rtp',
+              '-f',
+              'sdp',
+              '-localaddr',
+              '127.0.0.1',
+              // ffmpeg's own Opus decoder crackles on 60 ms packets.
+              ...(hasAudio ? ['-c:a', 'libopus'] : []),
+            ]
+          : ['-f', 'mpegts']),
         '-i',
         'pipe:0',
         '-map',
@@ -505,6 +564,11 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         );
       } else {
         ffmpegArgs.push('-vcodec', 'copy');
+        if (webRtc) {
+          // HomeKit needs the parameter sets with every keyframe; a camera
+          // may send them only once.
+          ffmpegArgs.push('-bsf:v', 'dump_extra=freq=keyframe');
+        }
       }
       ffmpegArgs.push('-sn', '-dn');
     } else if (rtspProxy?.isRtsp && rtspProxy.proxyServer) {
@@ -688,29 +752,43 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         ffmpegVideo.kill('SIGKILL');
         // Blink drops a stream opened while it is still closing the camera's
         // previous session; a new request gets a working one.
-        const retries = this.streamRetries.get(sessionID) ?? 0;
-        if (retries < BlinkCameraDelegate.MAX_STREAM_RETRIES) {
-          this.streamRetries.set(sessionID, retries + 1);
-          this.sessionInfoCache.set(sessionID, sessionInfo);
-          this.log.warn(
-            `${this.blinkCamera.name} - IMMI tunnel closed before stream start, retrying (${retries + 1}/${BlinkCameraDelegate.MAX_STREAM_RETRIES})...`
-          );
-          this.retryStream(sessionID, video, audio).catch(err =>
-            this.log.error(`${this.blinkCamera.name} - Retry failed: ${err}`)
-          );
-          return;
-        }
-        this.streamRetries.delete(sessionID);
-        this.log.warn(
-          `${this.blinkCamera.name} - IMMI tunnel closed before stream start, aborting`
+        this.sessionInfoCache.set(sessionID, sessionInfo);
+        this.retryOrStop(
+          sessionID,
+          video,
+          audio,
+          'IMMI tunnel closed before stream start'
         );
-        this.forceStop(sessionID);
         return;
       }
       tunnel.dataStream?.pipe(ffmpegVideo.stdin!);
       ffmpegVideo.stdin?.on('error', () => {
         // EPIPE expected when FFmpeg exits before stream ends
       });
+    }
+
+    if (webRtc) {
+      if (!webRtc.isAlive) {
+        ffmpegVideo.kill('SIGKILL');
+        this.sessionInfoCache.set(sessionID, sessionInfo);
+        this.retryOrStop(
+          sessionID,
+          video,
+          audio,
+          'WebRTC session closed before stream start'
+        );
+        return;
+      }
+      webRtc.onEnded = reason => {
+        if (this.sessionInfoCache.has(sessionID) && !this.destroyed) {
+          this.retryOrStop(sessionID, video, audio, `LiveView lost: ${reason}`);
+        }
+      };
+      ffmpegVideo.stdin?.on('error', () => {
+        // EPIPE expected when FFmpeg exits before it reads the SDP
+      });
+      ffmpegVideo.stdin?.end(webRtc.inputSdp);
+      webRtc.forward();
     }
 
     this.ongoingSessions.set(sessionID, ffmpegVideo);
@@ -840,12 +918,44 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
           );
           this.forceStop(sessionID);
         }
+      } else if (
+        webRtc &&
+        this.ongoingSessions.get(sessionID) === ffmpegVideo
+      ) {
+        // Killed from outside: the delegate forgets an ffmpeg it stops. The
+        // stream would keep the camera awake with nothing reading it.
+        this.retryOrStop(sessionID, video, audio, 'LiveView lost: ffmpeg died');
       } else if (signal !== 'SIGKILL') {
         // SIGKILL is this delegate replacing or stopping the process; a
         // replacement keeps counting the session's retries.
         this.streamRetries.delete(sessionID);
       }
     });
+  }
+
+  /** Open a lost live view again, or end the session once retries run out. */
+  private retryOrStop(
+    sessionID: string,
+    video: VideoInfo,
+    audio: AudioInfo,
+    message: string
+  ): void {
+    if (this.retryingSessions.has(sessionID)) {
+      return;
+    }
+    const retries = this.streamRetries.get(sessionID) ?? 0;
+    if (retries < BlinkCameraDelegate.MAX_STREAM_RETRIES) {
+      this.streamRetries.set(sessionID, retries + 1);
+      this.log.warn(
+        `${this.blinkCamera.name} - ${message}, retrying (${retries + 1}/${BlinkCameraDelegate.MAX_STREAM_RETRIES})...`
+      );
+      this.retryStream(sessionID, video, audio).catch(err =>
+        this.log.error(`${this.blinkCamera.name} - Retry failed: ${err}`)
+      );
+      return;
+    }
+    this.log.warn(`${this.blinkCamera.name} - ${message}, aborting`);
+    this.forceStop(sessionID);
   }
 
   /**
@@ -856,8 +966,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
    *
    * Only the IMMI path can restart in place: it feeds ffmpeg from a live
    * stdin pipe that survives the ffmpeg swap. On the RTSP path, killing ffmpeg
-   * closes the proxy's upstream TLS, so recovery needs a fresh liveview and
-   * proxy, which is what retryStream does.
+   * closes the proxy's upstream TLS, and a WebRTC stream's ports belong to
+   * the ffmpeg it started with, so recovery needs a fresh liveview and proxy,
+   * which is what retryStream does.
    */
   private async restartWithoutAudio(
     sessionID: string,
@@ -866,7 +977,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   ): Promise<void> {
     this.audioDisabledSessions.add(sessionID);
 
-    if (this.proxySessions.get(sessionID)?.isRtsp) {
+    const current = this.proxySessions.get(sessionID);
+    if (current?.isRtsp || current?.isWebRtc) {
       await this.retryStream(sessionID, video, audio);
       return;
     }
@@ -927,6 +1039,20 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   private forceStop(sessionID: string): void {
     this.controller?.forceStopStreamingSession(sessionID);
     this.streamRetries.delete(sessionID);
+    const session = this.proxySessions.get(sessionID);
+    if (session?.isWebRtc) {
+      // Its ffmpeg reads UDP, so it would outlive the stream.
+      this.proxySessions.delete(sessionID);
+      session.proxyServer
+        ?.stop()
+        .catch((err: unknown) =>
+          this.log.debug(
+            `${this.blinkCamera.name} - Error stopping WebRTC: ${err}`
+          )
+        );
+      this.ongoingSessions.get(sessionID)?.kill('SIGKILL');
+      this.ongoingSessions.delete(sessionID);
+    }
     if (this.liveViewSessions.delete(sessionID)) {
       this.blinkCamera.blink.liveViewEnded(this.liveViewKey(sessionID));
     }
@@ -959,6 +1085,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     // Check if this was a real live view before cleanup deletes the session
     const session = this.proxySessions.get(sessionID);
     const hadLiveView = session?.proxyServer !== undefined;
+    // Blink refuses new thumbnails to the cameras that stream over WebRTC.
+    const takesThumbnails = !session?.isWebRtc;
 
     // Clean up temp snapshot file if it exists
     const tmpPath = join(tmpdir(), `blink-snapshot-${sessionID}.jpg`);
@@ -968,6 +1096,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     // to learn the session is gone and stops its own proxy.
     const rtspProxy = this.proxySessions.get(sessionID);
     this.proxySessions.delete(sessionID);
+    void this.openingStreams.get(sessionID)?.stop();
     try {
       await rtspProxy?.proxyServer?.stop();
     } catch (e) {
@@ -993,7 +1122,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     // Skip for: image-fallback streams and if a forced refresh already
     // happened recently (avoid 409s).
     const shouldRefresh =
-      hadLiveView && Date.now() - this.lastForcedRefresh > 300_000;
+      hadLiveView &&
+      takesThumbnails &&
+      Date.now() - this.lastForcedRefresh > 300_000;
 
     if (shouldRefresh) {
       this.lastForcedRefresh = Date.now();
@@ -1013,6 +1144,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
    */
   async shutdown(): Promise<void> {
     this.destroyed = true;
+    this.openingStreams.forEach(stream => void stream.stop());
 
     for (const [sessionID, timeout] of this.streamTimeouts) {
       clearTimeout(timeout);
@@ -1104,15 +1236,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       return false;
     }
 
-    // Request fresh LiveView URL
-    let liveViewURL: string | undefined;
-    try {
-      liveViewURL = await this.blinkCamera.getLiveViewURL(30);
-    } catch (err) {
-      this.log.warn(
-        `${this.blinkCamera.name} - Retry: LiveView request failed: ${describeError(err)}`
-      );
-    }
+    const source = await this.requestLiveView('Retry: LiveView request failed');
 
     // The liveview request is another suspension point; the accessory may
     // have been torn down while it was in flight.
@@ -1132,16 +1256,18 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       return false;
     }
 
-    if (liveViewURL) {
+    if (source) {
       this.liveViewSessions.add(sessionID);
       this.blinkCamera.blink.liveViewStarted(this.liveViewKey(sessionID));
     }
-    const proxy = liveViewURL
-      ? await this.openLiveViewProxy(liveViewURL)
+    const wanted = () =>
+      !this.destroyed && this.sessionInfoCache.has(sessionID);
+    const proxy = source
+      ? await this.openLiveViewProxy(source, { sessionID, wanted })
       : undefined;
-    if (!proxy || this.destroyed || !this.sessionInfoCache.has(sessionID)) {
+    if (!proxy || !wanted()) {
       await proxy?.proxyServer?.stop().catch(() => undefined);
-      if (!proxy) {
+      if (!proxy && wanted()) {
         this.log.warn(
           `${this.blinkCamera.name} - Retry: no usable LiveView URL returned, giving up`
         );
@@ -1162,20 +1288,59 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   }
 
   /**
-   * Open the local proxy for a liveview URL, IMMI (MPEG-TS over TLS) or
-   * RTSPS. Any other scheme gets no proxy, so the caller serves the snapshot.
+   * Open the local proxy for a live view: WebRTC, or a liveview URL for IMMI
+   * (MPEG-TS over TLS) or RTSPS. Any other scheme gets no proxy, so the
+   * caller serves the snapshot.
    */
   private async openLiveViewProxy(
-    liveViewURL: string
+    source: LiveViewSource,
+    opening: Opening
   ): Promise<ProxySession | undefined> {
     try {
-      return await this.openProxyFor(liveViewURL);
+      return typeof source === 'string'
+        ? await this.openProxyFor(source)
+        : await this.openWebRtc(source, opening);
     } catch (err) {
       this.log.warn(
-        `${this.blinkCamera.name} - LiveView: could not open ${streamHost(liveViewURL)}: ${describeError(err)}`
+        `${this.blinkCamera.name} - LiveView: could not open ${sourceHost(source)}: ${describeError(err)}`
       );
       return undefined;
     }
+  }
+
+  private async openWebRtc(
+    endpoint: SignallingEndpoint,
+    { sessionID, wanted }: Opening
+  ): Promise<ProxySession | undefined> {
+    // Loaded on demand: few cameras stream over WebRTC and the library is
+    // large enough to slow every start.
+    const { WebRtcStream } = await import('../lib/webrtc.js');
+    if (!wanted()) {
+      return undefined;
+    }
+    const proxyServer = new WebRtcStream(endpoint, {
+      audio: this.audioEnabled,
+      name: this.blinkCamera.name,
+      log: this.log,
+    });
+    this.openingStreams.set(sessionID, proxyServer);
+    try {
+      await proxyServer.start();
+    } catch (err) {
+      if (!wanted()) {
+        return undefined;
+      }
+      throw err;
+    } finally {
+      this.openingStreams.delete(sessionID);
+    }
+    const { protocol, host } = new URL(endpoint.url);
+    return {
+      protocol: protocol.replace(':', ''),
+      host,
+      proxyServer,
+      isWebRtc: true,
+    };
   }
 
   private async openProxyFor(
