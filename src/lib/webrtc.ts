@@ -164,11 +164,12 @@ function sendsVideo(sdp: string): boolean {
 function h264Parameters(sdp: string): string | undefined {
   const section = mediaSections(sdp).find(s => s.startsWith('m=video '));
   const payloadType = /^a=rtpmap:(\d+) H264\//im.exec(section ?? '')?.[1];
-  return payloadType
-    ? new RegExp(`^a=fmtp:${payloadType} ([\\w=;,+/ -]+)\\r?$`, 'm').exec(
-        section ?? ''
-      )?.[1]
-    : undefined;
+  const prefix = `a=fmtp:${payloadType} `;
+  const parameters = section
+    ?.split(/\r?\n/)
+    .find(line => line.startsWith(prefix))
+    ?.slice(prefix.length);
+  return /^[\w=;,+/ -]+$/.exec(parameters ?? '')?.[0];
 }
 
 /** Whether an H.264 RTP payload carries the first bytes of a keyframe. */
