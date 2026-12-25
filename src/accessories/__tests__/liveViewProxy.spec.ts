@@ -123,6 +123,7 @@ interface Internals {
   openSessionSource: (id: string, placeholder: object) => Promise<void>;
   controller?: { forceStopStreamingSession: ReturnType<typeof vi.fn> };
   destroyed: boolean;
+  webRtcViews: Set<unknown>;
 }
 
 const RMS_TEST_URL =
@@ -898,6 +899,16 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
         webRtc.failures = [BUSY];
         await expect(open()).resolves.toEqual({});
         expect(webRtc.streams).toHaveLength(2);
+      });
+
+      it('forgets the views the camera has released', async () => {
+        const { internals, open } = await makeClosedView();
+        for (let i = 0; i < 5; i++) {
+          vi.setSystemTime(Date.now() + 30_000);
+          await open();
+          await internals.stopStream('s1');
+        }
+        expect([...internals.webRtcViews]).toEqual(webRtc.streams.slice(-1));
       });
     });
 

@@ -1382,13 +1382,17 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     }
   }
 
-  private webRtcJustEnded(): boolean {
+  private forgetReleasedViews(): void {
     const since = Date.now() - BlinkCameraDelegate.WEBRTC_RELEASE_MS;
     for (const view of this.webRtcViews) {
       if (view.endedAt !== undefined && view.endedAt <= since) {
         this.webRtcViews.delete(view);
       }
     }
+  }
+
+  private webRtcJustEnded(): boolean {
+    this.forgetReleasedViews();
     return [...this.webRtcViews].some(view => view.endedAt !== undefined);
   }
 
@@ -1402,6 +1406,7 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     if (!wanted()) {
       return undefined;
     }
+    this.forgetReleasedViews();
     const proxyServer = new WebRtcStream(endpoint, {
       audio: this.audioEnabled,
       name: this.blinkCamera.name,
