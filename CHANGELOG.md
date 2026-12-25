@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0...v2.5.1) (2026-12-25)
+
+### Bug Fixes
+
+* **liveview:** release finished WebRTC views from memory ([d26fd41](https://github.com/BitWise-0x/homebridge-blink-security/commit/d26fd414b7d8f10891a59911096874cd4ecca82e))
+
 ## [2.5.1-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0...v2.5.1-beta.1) (2026-12-25)
 
 ### Bug Fixes
