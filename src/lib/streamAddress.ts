@@ -144,6 +144,15 @@ export function rtpOutputUrl(
   return `${protocol}://${host}:${port}?${query.join('&')}`;
 }
 
+/** ffmpeg arguments or output without the SRTP keys and stream addresses. */
+export function maskStreamSecrets(text: string): string {
+  return text
+    .replace(/(-srtp_out_params )\S+/g, '$1x')
+    .replace(/\b(s?rtp:\/\/)(?:\[[^[\]\s]*\]|[^\s:/?]+)/g, '$1x')
+    .replace(/\b(localaddr=)[^\s&]+/g, '$1x')
+    .replace(/(getaddrinfo\()[^,)\s]+/g, '$1x');
+}
+
 function isRoutableIPv4(address: string): boolean {
   return isIPv4(address) && !LINK_LOCAL.check(address, 'ipv4');
 }

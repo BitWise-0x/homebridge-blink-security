@@ -150,6 +150,38 @@ describe('RTSP live view audio', () => {
     spawned.calls = [];
   });
 
+  it('keeps SRTP keys and addresses out of the log', async () => {
+    const { internals, log } = makeDelegate(true);
+    primeRtspSession(internals);
+    const videoSRTP = Buffer.alloc(30, 7);
+    const audioSRTP = Buffer.alloc(30, 9);
+    internals.pendingSessions.set('s1', {
+      ...sessionInfo(),
+      localAddress: '10.0.1.5',
+      videoCryptoSuite: 0,
+      audioCryptoSuite: 0,
+      videoSRTP,
+      audioSRTP,
+    });
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { args, child } = spawned.calls[0];
+    child.stderr.emit(
+      'data',
+      Buffer.from('Error opening output srtp://10.0.1.27:54182?rtcpport=54182')
+    );
+
+    // ffmpeg itself gets the real values.
+    expect(args).toContain(videoSRTP.toString('base64'));
+    expect(args.join(' ')).toContain('srtp://10.0.1.27:54182');
+    const lines = vi.mocked(log.debug).mock.calls.flat().join('\n');
+    expect(lines).toContain('srtp://x:54182?rtcpport=54182');
+    expect(lines).toContain('srtp://x:54184?rtcpport=54184');
+    expect(lines).not.toContain(videoSRTP.toString('base64'));
+    expect(lines).not.toContain(audioSRTP.toString('base64'));
+    expect(lines).not.toContain('10.0.1.');
+  });
+
   it('maps and guards the audio output when audio is enabled', async () => {
     const { internals } = makeDelegate(true);
     primeRtspSession(internals);

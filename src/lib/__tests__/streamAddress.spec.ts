@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NetworkInterfaceInfo } from 'os';
 import {
   addressOnTargetSubnet,
+  maskStreamSecrets,
   rtpLocalAddress,
   rtpOutputUrl,
   selectStreamAddress,
@@ -165,5 +166,34 @@ describe('rtpOutputUrl', () => {
     expect(rtpOutputUrl('srtp', 'fe80::1', 9, 188, 'fe80::2')).toBe(
       'srtp://[fe80::1]:9?rtcpport=9&pkt_size=188&localaddr=fe80::2'
     );
+  });
+});
+
+describe('maskStreamSecrets', () => {
+  it.each([
+    [
+      '-srtp_out_params a2V5/+== srtp://10.0.1.27:9?rtcpport=9&localaddr=10.0.1.5',
+      '-srtp_out_params x srtp://x:9?rtcpport=9&localaddr=x',
+    ],
+    [
+      'rtp://[fe80::1]:9?rtcpport=9&localaddr=fe80::2 -vn',
+      'rtp://x:9?rtcpport=9&localaddr=x -vn',
+    ],
+    [
+      '-localaddr 127.0.0.1 -i tcp://localhost:1',
+      '-localaddr 127.0.0.1 -i tcp://localhost:1',
+    ],
+    [
+      '[udp @ 0x1] getaddrinfo(10.0.1.5, 0): not known',
+      '[udp @ 0x1] getaddrinfo(x, 0): not known',
+    ],
+  ])('masks %s', (text, masked) => {
+    expect(maskStreamSecrets(text)).toBe(masked);
+  });
+
+  it('handles long malformed output at once', () => {
+    const started = Date.now();
+    maskStreamSecrets('rtp://['.repeat(40_000));
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

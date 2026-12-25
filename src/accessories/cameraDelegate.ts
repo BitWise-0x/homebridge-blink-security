@@ -42,6 +42,7 @@ import type { BlinkCamera } from '../devices/camera.js';
 import { LIVE_VIEW_PENDING } from '../devices/index.js';
 import { ImmiTunnel, RtspToH264Proxy } from '../lib/proxy.js';
 import {
+  maskStreamSecrets,
   rtpLocalAddress,
   rtpOutputUrl,
   selectStreamAddress,
@@ -737,7 +738,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
       );
     }
 
-    this.log.debug(`${this.blinkCamera.name} - ffmpeg ${ffmpegArgs.join(' ')}`);
+    this.log.debug(
+      `${this.blinkCamera.name} - ffmpeg ${maskStreamSecrets(ffmpegArgs.join(' '))}`
+    );
 
     const ffmpegVideo = spawn(pathToFfmpeg || 'ffmpeg', ffmpegArgs, {
       env: process.env,
@@ -812,7 +815,9 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     let zeroChannelAudioHandled = false;
     ffmpegVideo.stderr?.on('data', (data: Buffer) => {
       const msg = String(data).trim();
-      this.log.debug(`${this.blinkCamera.name} - ffmpeg: ${msg}`);
+      this.log.debug(
+        `${this.blinkCamera.name} - ffmpeg: ${maskStreamSecrets(msg)}`
+      );
       // A TS with no audio PID leaves the -vn audio output with no stream, so
       // ffmpeg aborts at init with "does not contain any stream" (and an
       // accompanying "Error opening output"). This is not a bind failure: it
