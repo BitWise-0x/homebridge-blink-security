@@ -453,6 +453,7 @@ describe('BlinkClient', () => {
       // The message keeps its shape, since callers match on it.
       expect((err as BlinkHttpError).message).toBe('GET /test (409)');
       expect((err as BlinkHttpError).reason).toBe('Mini is offline, code 1929');
+      expect((err as BlinkHttpError).code).toBe(1929);
       expect(describeError(err)).toBe(
         'GET /test (409): Mini is offline, code 1929'
       );

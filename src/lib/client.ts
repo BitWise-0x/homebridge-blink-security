@@ -92,6 +92,11 @@ export function blinkReason(data: unknown): string {
   return parts.join(', ');
 }
 
+function blinkCode(data: unknown): number | undefined {
+  const code = (data as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'number' ? code : undefined;
+}
+
 /** An error's message, with Blink's reason when it gave one. */
 export function describeError(err: unknown): string {
   if (err instanceof BlinkHttpError && err.reason) {
@@ -109,7 +114,8 @@ export class BlinkHttpError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly reason = ''
+    readonly reason = '',
+    readonly code?: number
   ) {
     super(message);
     this.name = 'BlinkHttpError';
@@ -378,7 +384,8 @@ export class BlinkClient {
         throw new BlinkHttpError(
           `${method} ${resolvedPath} (${res.status})`,
           res.status,
-          blinkReason(res.data)
+          blinkReason(res.data),
+          blinkCode(res.data)
         );
       }
     } else if (res.status >= 400) {
@@ -394,7 +401,8 @@ export class BlinkClient {
       throw new BlinkHttpError(
         `${method} ${resolvedPath} (${res.status})`,
         res.status,
-        reason
+        reason,
+        blinkCode(res.data)
       );
     }
 

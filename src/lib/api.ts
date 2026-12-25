@@ -4,6 +4,8 @@ import { BlinkClient, BlinkHttpError, describeError } from './client.js';
 import type { BlinkAuthClient } from './auth.js';
 import { DEFAULT_OPTIONS, type BlinkOptions } from './config.js';
 import { routineInfo } from './logInfo.js';
+import { BLINK_SIGNALLING_URL } from './request.js';
+import type { SignallingEndpoint } from './webrtc.js';
 import { ExponentialBackoff, sleep } from './utils.js';
 
 // What the doorbell config endpoint answers for an ID that is not a doorbell.
@@ -37,6 +39,7 @@ function toApiPath(url: unknown, apiHost: string): string | undefined {
 
 export class BlinkApi {
   readonly client: BlinkClient;
+  private readonly authClient: BlinkAuthClient;
   private readonly log: Logger;
   readonly options: BlinkOptions;
   private readonly _lockCache = new Map<string, Promise<unknown>>();
@@ -53,7 +56,16 @@ export class BlinkApi {
   ) {
     this.log = log;
     this.options = options;
+    this.authClient = authClient;
     this.client = new BlinkClient(authClient, log);
+  }
+
+  async getSignallingEndpoint(deviceId: number): Promise<SignallingEndpoint> {
+    return {
+      url: BLINK_SIGNALLING_URL,
+      headers: await this.authClient.getSignallingHeaders(),
+      deviceId,
+    };
   }
 
   // --- Homescreen ---
@@ -686,6 +698,8 @@ export interface HomescreenCamera {
   signals?: { lfr?: number; wifi?: number; temp?: number; battery?: number };
   created_at: string;
   updated_at: string;
+  /** Names the camera to Blink's WebRTC signalling server. */
+  ring_device_id?: number;
 }
 
 export interface CameraStatusResponse {

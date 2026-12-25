@@ -3,7 +3,8 @@ import type { BlinkNetwork } from './network.js';
 import { type Blink, ARMED_DELAY, MOTION_TRIGGER_DECAY } from './index.js';
 import { fahrenheitToCelsius, streamHost } from '../lib/utils.js';
 import type { LiveViewResponse } from '../lib/api.js';
-import { blinkReason } from '../lib/client.js';
+import type { SignallingEndpoint } from '../lib/webrtc.js';
+import { BlinkHttpError, blinkReason } from '../lib/client.js';
 
 // Owl-family device codenames we have seen in the field (owl=Mini,
 // hawk=Mini 2, superior=Wired Floodlight, chickadee=Mini 2K+,
@@ -19,6 +20,11 @@ export const KNOWN_OWL_CODENAMES = [
   'chickadee',
   'dunlin',
 ];
+
+// Blink refuses the live view request of a camera that streams over WebRTC
+// with this code ("Mini is offline"), whether or not the camera is online. The
+// homescreen has the real status.
+const LIVE_VIEW_OFFLINE_CODE = 1929;
 
 export type CameraMotionCallback = (camera: BlinkCamera) => void;
 
@@ -408,6 +414,44 @@ export class BlinkCamera extends BlinkDevice {
       timeout
     );
     return this.liveViewServer(data);
+  }
+
+  /**
+   * Whether live views go straight to WebRTC. Kept in the accessory cache:
+   * after a liveview request Blink refuses WebRTC until that session ends.
+   */
+  get prefersWebRtc(): boolean {
+    return this._context.webRtc === true && this.signallingId !== undefined;
+  }
+
+  set prefersWebRtc(value: boolean) {
+    this._context.webRtc = value;
+  }
+
+  private get signallingId(): number | undefined {
+    const id = this.data.ring_device_id;
+    return Number.isSafeInteger(id) && id ? id : undefined;
+  }
+
+  /** Where to signal for a WebRTC live view, unless the camera is offline. */
+  async signallingEndpoint(): Promise<SignallingEndpoint | undefined> {
+    const deviceId = this.signallingId;
+    return deviceId === undefined || this.data.status === 'offline'
+      ? undefined
+      : this.blink.api.getSignallingEndpoint(deviceId);
+  }
+
+  /**
+   * Where to signal for a WebRTC live view after Blink refused a stream
+   * address, or undefined when that is not how this camera streams.
+   */
+  async webRtcEndpoint(
+    refusal: unknown
+  ): Promise<SignallingEndpoint | undefined> {
+    return refusal instanceof BlinkHttpError &&
+      refusal.code === LIVE_VIEW_OFFLINE_CODE
+      ? this.signallingEndpoint()
+      : undefined;
   }
 
   /** The stream address of a liveview answer, logging why when there is none. */

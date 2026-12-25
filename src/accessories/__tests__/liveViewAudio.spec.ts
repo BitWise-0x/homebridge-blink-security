@@ -12,7 +12,13 @@ const spawned = vi.hoisted(
 class FakeChild extends EventEmitter {
   stderr = new EventEmitter();
   // A real Writable so the IMMI path's dataStream.pipe(child.stdin) works.
-  stdin = new Writable({ write: (_c, _e, cb) => cb() });
+  input = '';
+  stdin = new Writable({
+    write: (chunk, _encoding, done) => {
+      this.input += String(chunk);
+      done();
+    },
+  });
 
   killed = false;
 
@@ -50,6 +56,7 @@ interface Internals {
     {
       isRtsp?: boolean;
       isImmi?: boolean;
+      isWebRtc?: boolean;
       listenPort?: number;
       proxyServer?: unknown;
     }
@@ -60,6 +67,8 @@ interface Internals {
   audioDisabledSessions: Set<string>;
   noAudioStreamSessions: Set<string>;
   noAudioUntil: number;
+  retryingSessions: Set<string>;
+  streamRetries: Map<string, number>;
   startStream: (id: string, v: unknown, a: unknown) => Promise<void>;
   retryStream: ReturnType<typeof vi.fn>;
   controller?: { forceStopStreamingSession: ReturnType<typeof vi.fn> };
@@ -139,6 +148,38 @@ function primeImmiSession(internals: Internals, id = 's1') {
 describe('RTSP live view audio', () => {
   beforeEach(() => {
     spawned.calls = [];
+  });
+
+  it('keeps SRTP keys and addresses out of the log', async () => {
+    const { internals, log } = makeDelegate(true);
+    primeRtspSession(internals);
+    const videoSRTP = Buffer.alloc(30, 7);
+    const audioSRTP = Buffer.alloc(30, 9);
+    internals.pendingSessions.set('s1', {
+      ...sessionInfo(),
+      localAddress: '10.0.1.5',
+      videoCryptoSuite: 0,
+      audioCryptoSuite: 0,
+      videoSRTP,
+      audioSRTP,
+    });
+
+    await internals.startStream('s1', VIDEO, AUDIO);
+    const { args, child } = spawned.calls[0];
+    child.stderr.emit(
+      'data',
+      Buffer.from('Error opening output srtp://10.0.1.27:54182?rtcpport=54182')
+    );
+
+    // ffmpeg itself gets the real values.
+    expect(args).toContain(videoSRTP.toString('base64'));
+    expect(args.join(' ')).toContain('srtp://10.0.1.27:54182');
+    const lines = vi.mocked(log.debug).mock.calls.flat().join('\n');
+    expect(lines).toContain('srtp://x:54182?rtcpport=54182');
+    expect(lines).toContain('srtp://x:54184?rtcpport=54184');
+    expect(lines).not.toContain(videoSRTP.toString('base64'));
+    expect(lines).not.toContain(audioSRTP.toString('base64'));
+    expect(lines).not.toContain('10.0.1.');
   });
 
   it('maps and guards the audio output when audio is enabled', async () => {
@@ -479,5 +520,116 @@ describe('ffmpeg exit on an IMMI stream', () => {
       internals.controller!.forceStopStreamingSession
     ).not.toHaveBeenCalled();
     expect(log.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('WebRTC live view', () => {
+  beforeEach(() => {
+    spawned.calls = [];
+  });
+
+  function primeWebRtc(audio: boolean, stream: object = {}) {
+    const made = makeDelegate(audio);
+    const proxyServer = {
+      isAlive: true,
+      hasAudio: false,
+      inputSdp: 'v=0',
+      forward: vi.fn(),
+      stop: vi.fn().mockResolvedValue(undefined),
+      onEnded: undefined as
+        ((reason: string, timeUp: boolean) => void) | undefined,
+      ...stream,
+    };
+    made.internals.pendingSessions.set('s1', sessionInfo());
+    made.internals.proxySessions.set('s1', { isWebRtc: true, proxyServer });
+    return { ...made, proxyServer };
+  }
+
+  it('feeds ffmpeg the SDP, then the media', async () => {
+    const { internals, proxyServer } = primeWebRtc(false);
+    await internals.startStream('s1', VIDEO, AUDIO);
+
+    const { args, child } = spawned.calls[0];
+    const line = args.join(' ');
+    // Only this host may send to the ports ffmpeg opens.
+    expect(line).toContain('-f sdp -localaddr 127.0.0.1 -i pipe:0');
+    // Enough to reach the next keyframe of a 2K stream joined between two.
+    expect(line).toContain(
+      '-analyzeduration 5000000 -probesize 5000000 -fpsprobesize 0'
+    );
+    expect(line).toContain('-vcodec copy -bsf:v dump_extra=freq=keyframe');
+    expect(child.stdin.writableEnded).toBe(true);
+    expect(child.input).toBe('v=0');
+    expect(proxyServer.forward).toHaveBeenCalledOnce();
+  });
+
+  it('maps audio only when the camera sends some', async () => {
+    const silent = primeWebRtc(true);
+    await silent.internals.startStream('s1', VIDEO, AUDIO);
+    expect(spawned.calls[0].args).not.toContain('0:a:0?');
+
+    const talking = primeWebRtc(true, { hasAudio: true });
+    await talking.internals.startStream('s1', VIDEO, AUDIO);
+    expect(spawned.calls[1].args).toContain('0:a:0?');
+    expect(spawned.calls[1].args.join(' ')).toContain('-c:a libopus -i pipe:0');
+  });
+
+  it("ends the view, without a retry, at Blink's time limit", async () => {
+    const { internals, proxyServer } = primeWebRtc(false);
+    const forceStop = vi.fn();
+    Object.assign(internals, { forceStop });
+    await internals.startStream('s1', VIDEO, AUDIO);
+    proxyServer.onEnded!('closed by Blink', true);
+    expect(forceStop).toHaveBeenCalledWith('s1');
+    expect(internals.retryStream).not.toHaveBeenCalled();
+  });
+
+  it('retries a stream that ended before HomeKit started it', async () => {
+    const { internals, proxyServer } = primeWebRtc(false, { isAlive: false });
+    await internals.startStream('s1', VIDEO, AUDIO);
+    expect(spawned.calls[0].child.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(internals.retryStream).toHaveBeenCalledOnce();
+    expect(proxyServer.forward).not.toHaveBeenCalled();
+  });
+
+  it('retries an ended stream twice, then ends the view', async () => {
+    const { internals, proxyServer } = primeWebRtc(false);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    for (let i = 0; i < 3; i++) {
+      proxyServer.onEnded!('closed by Blink', false);
+    }
+    expect(internals.retryStream).toHaveBeenCalledTimes(2);
+    expect(
+      internals.controller!.forceStopStreamingSession
+    ).toHaveBeenCalledOnce();
+    expect(proxyServer.stop).toHaveBeenCalledOnce();
+  });
+
+  it('counts one retry for an end reported during a retry', async () => {
+    const { internals, proxyServer } = primeWebRtc(false);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    internals.retryingSessions.add('s1');
+    proxyServer.onEnded!('closed by Blink', false);
+    expect(internals.retryStream).not.toHaveBeenCalled();
+    expect(internals.streamRetries.has('s1')).toBe(false);
+  });
+
+  it.each([
+    [null, 'SIGSEGV'],
+    [null, 'SIGKILL'],
+    [255, null],
+  ])('retries when ffmpeg dies (%s, %s)', async (code, signal) => {
+    const { internals } = primeWebRtc(false);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    spawned.calls[0].child.emit('close', code, signal);
+    expect(internals.retryStream).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry an ffmpeg the delegate stopped', async () => {
+    const { internals } = primeWebRtc(false);
+    await internals.startStream('s1', VIDEO, AUDIO);
+    internals.ongoingSessions.delete('s1');
+    spawned.calls[0].child.emit('close', null, 'SIGKILL');
+    expect(internals.retryStream).not.toHaveBeenCalled();
   });
 });

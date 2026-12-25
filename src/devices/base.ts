@@ -16,6 +16,7 @@ export interface BlinkDeviceContext {
   _nightVision?: boolean;
   armed?: number;
   lastDoorbellPress?: number;
+  webRtc?: boolean;
 }
 
 export class BlinkDevice {

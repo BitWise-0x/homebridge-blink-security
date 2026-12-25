@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { BlinkCamera } from '../index.js';
 import { LOCAL_STORAGE_SOURCE } from '../localStorage.js';
 import type { HomescreenCamera } from '../base.js';
+import { BlinkHttpError } from '../../lib/client.js';
 
 type Blink = ConstructorParameters<typeof BlinkCamera>[1];
 
@@ -534,4 +535,61 @@ describe('BlinkCamera.getLiveViewURL', () => {
       'Blink Pan-Tilt - LiveView refused by Blink: Mini is offline, code 1929'
     );
   });
+});
+
+describe('BlinkCamera.webRtcEndpoint', () => {
+  const refusal = (code?: number) =>
+    new BlinkHttpError('POST /liveview (409)', 409, '', code);
+
+  function makeRingCamera(ringDeviceId?: number) {
+    const getSignallingEndpoint = vi.fn(async (deviceId: number) => ({
+      url: 'wss://signalling.example/ws',
+      headers: {},
+      deviceId,
+    }));
+    const camera = makeCamera('dunlin', true);
+    camera.data.ring_device_id = ringDeviceId;
+    Object.assign(camera.blink, { api: { getSignallingEndpoint } });
+    return { camera, getSignallingEndpoint };
+  }
+
+  it('remembers a WebRTC camera in its context', () => {
+    const { camera } = makeRingCamera(4711);
+    expect(camera.prefersWebRtc).toBe(false);
+    camera.prefersWebRtc = true;
+    expect(camera.context.webRtc).toBe(true);
+
+    const { camera: restored } = makeRingCamera(4711);
+    restored.context = { webRtc: true };
+    expect(restored.prefersWebRtc).toBe(true);
+  });
+
+  it('prefers no WebRTC without a Ring ID', () => {
+    const { camera } = makeRingCamera(undefined);
+    camera.prefersWebRtc = true;
+    expect(camera.prefersWebRtc).toBe(false);
+  });
+
+  it("signals to the camera's Ring ID when Blink calls it offline", async () => {
+    const { camera } = makeRingCamera(4711);
+    await expect(camera.webRtcEndpoint(refusal(1929))).resolves.toMatchObject({
+      deviceId: 4711,
+    });
+  });
+
+  it.each([
+    ['another refusal', 4711, refusal(307)],
+    ['a refusal without a code', 4711, refusal()],
+    ['a network error', 4711, new Error('timeout')],
+    ['a camera without a Ring ID', undefined, refusal(1929)],
+    ['a camera that is offline', 4711, refusal(1929), 'offline'],
+  ])(
+    'does not signal for %s',
+    async (_case, ringDeviceId, err, status = 'online') => {
+      const { camera, getSignallingEndpoint } = makeRingCamera(ringDeviceId);
+      camera.data.status = status;
+      await expect(camera.webRtcEndpoint(err)).resolves.toBeUndefined();
+      expect(getSignallingEndpoint).not.toHaveBeenCalled();
+    }
+  );
 });

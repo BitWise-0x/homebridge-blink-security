@@ -34,16 +34,16 @@ The most comprehensive <a href="https://homebridge.io">Homebridge</a> plugin for
 
 <div align="center">
 
-| Device                                                                   | Model Type                                 | Capabilities                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 📷 Blink Outdoor / Indoor / Outdoor 2K+ / Outdoor 4                      | `default`, `catalina`, `sonoran`, `sedona` | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Temperature</li><li>Battery level</li><li>Night vision</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul> |
-| 📷 Blink XT / XT2                                                        | `white`, `xt`, `xt2`                       | <ul><li>Live view (RTSP) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Temperature</li><li>Battery level</li><li>Night vision</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul> |
-| 📸 Blink Mini                                                            | `owl`                                      | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                |
-| 📸 Blink Mini 2                                                          | `hawk`                                     | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                |
-| 📸 Blink Mini 2K+                                                        | `chickadee`                                | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                |
-| 🔦 Blink Wired Floodlight                                                | `superior`                                 | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                |
-| 🚪 Blink Video Doorbell / Battery Doorbell 2K+ / Video Doorbell Wired 2K | `lotus`, `tulip`, `orchid`, `freesia`      | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Doorbell press notification</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                            |
-| 🚨 Blink Siren                                                           | siren                                      | <ul><li>On/off switch</li></ul>                                                                                                                                                                                             |
+| Device                                                                   | Model Type                                 | Capabilities                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 📷 Blink Outdoor / Indoor / Outdoor 2K+ / Outdoor 4                      | `default`, `catalina`, `sonoran`, `sedona` | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Temperature</li><li>Battery level</li><li>Night vision</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>           |
+| 📷 Blink XT / XT2                                                        | `white`, `xt`, `xt2`                       | <ul><li>Live view (RTSP or WebRTC) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Temperature</li><li>Battery level</li><li>Night vision</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul> |
+| 📸 Blink Mini                                                            | `owl`                                      | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
+| 📸 Blink Mini 2                                                          | `hawk`                                     | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
+| 📸 Blink Mini 2K+                                                        | `chickadee`                                | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
+| 🔦 Blink Wired Floodlight                                                | `superior`                                 | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
+| 🚪 Blink Video Doorbell / Battery Doorbell 2K+ / Video Doorbell Wired 2K | `lotus`, `tulip`, `orchid`, `freesia`      | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Doorbell press notification</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                      |
+| 🚨 Blink Siren                                                           | siren                                      | <ul><li>On/off switch</li></ul>                                                                                                                                                                                                       |
 
 </div>
 
@@ -51,8 +51,9 @@ The most comprehensive <a href="https://homebridge.io">Homebridge</a> plugin for
 > only. The plugin routes each device by how the Blink account reports it,
 > not by its model string, so hardware released after this table is
 > supported without a plugin update. A type the plugin does not know yet is
-> named in the startup log. The Blink Mini Pan-Tilt 2K+ (`dunlin`) appears in HomeKit,
-> but Blink refuses its live view. If a device is missing or does not
+> named in the startup log. Live view of the Blink Mini Pan-Tilt 2K+ (`dunlin`) uses
+> WebRTC and is experimental; Blink refuses new snapshots and motion settings
+> for this camera. If a device is missing or does not
 > stream, open a camera request with a debug log.
 
 ---
@@ -74,6 +75,7 @@ graph TD
             delegate["<b>CameraDelegate</b><br>stream lifecycle"]
             immi_proxy["<b>ImmiTunnel</b><br>MPEG-TS over TLS"]
             rtsp_proxy["<b>RtspToH264Proxy</b><br>RTSP de-frame → MPEG-TS"]
+            webrtc["<b>WebRtcStream</b><br>RTP over DTLS-SRTP"]
             ffmpeg["<b>FFmpeg</b><br>H.264 + AAC-ELD → SRTP"]
         end
     end
@@ -83,6 +85,7 @@ graph TD
         api["<b>Blink REST API</b><br>immedia-semi.com"]
         immi_srv["<b>IMMI Server</b><br>TLS"]
         rtsp_srv["<b>RTSP Server</b><br>TLS :443"]
+        rtc_srv["<b>WebRTC Signalling</b><br>WebSocket over TLS"]
     end
 
     Home <-->|"HomeKit"| acc_sec
@@ -98,14 +101,17 @@ graph TD
     acc_cam & acc_door --> delegate
     delegate -->|"Mini / Doorbell /<br>Outdoor / Indoor"| immi_proxy
     delegate -->|"XT / XT2"| rtsp_proxy
+    delegate -->|"Mini Pan-Tilt 2K+, some XT / XT2"| webrtc
     immi_proxy -->|"TLS"| immi_srv
     rtsp_proxy -->|"TLS"| rtsp_srv
+    webrtc -->|"TLS"| rtc_srv
     immi_proxy & rtsp_proxy -->|"MPEG-TS"| ffmpeg
+    webrtc -->|"RTP"| ffmpeg
     ffmpeg -->|"SRTP"| Home
     classDef default fill:#fdbe45,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
     classDef quiet fill:#1b221f,stroke:#2e3733,stroke-width:2px,color:#e7ece8
     linkStyle default stroke:#fdbe45,stroke-width:2px
-    class Home,ffmpeg,auth,api,immi_srv,rtsp_srv quiet
+    class Home,ffmpeg,auth,api,immi_srv,rtsp_srv,rtc_srv quiet
     style hb fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
     style cloud fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
     style pipe fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
@@ -115,7 +121,7 @@ graph TD
 
 ## Features
 
-- **Live view**: IMMI and RTSP streaming via ffmpeg with automatic keepalive (H.264 video, AAC-ELD audio). Optional re-encode of IMMI video with frequent keyframes for streams that stall in the Home app (`liveview-transcode`)
+- **Live view**: IMMI, RTSP and WebRTC streaming via ffmpeg with automatic keepalive (H.264 video, AAC-ELD audio). Optional re-encode of IMMI and WebRTC video with frequent keyframes for streams that stall in the Home app (`liveview-transcode`)
 - **Security system**: Arm/disarm per network, with optional manual arm switch and opt-in alarm triggering on motion (`enable-alarm-triggering`)
 - **Multi-network**: Supports multiple sync modules, each with independent arm/disarm
 - **Motion detection**: Motion events surfaced to HomeKit by polling the Blink cloud (configurable interval, with debounce). Detection trails the Blink app's own notification by roughly the clip upload time plus one poll cycle, or arrives within seconds from Blink's push notifications with `enable-push-notifications`
@@ -129,7 +135,7 @@ graph TD
 - **Night vision**: IR illuminator toggle (Outdoor/Indoor models)
 - **Clip recording**: Trigger a clip recording via momentary switch
 - **Live View clip saving**: Per-network `lv_save` toggle to save or suppress Live View clips
-- **One-way audio**: Listen-in on IMMI and RTSP cameras transcoded to AAC-ELD for HomeKit. Cameras with no microphone fall back to video-only automatically
+- **One-way audio**: Listen-in on IMMI, RTSP and WebRTC cameras transcoded to AAC-ELD for HomeKit. Cameras with no microphone fall back to video-only automatically
 - **OAuth 2.0 + PKCE**: Token refresh and persistent sessions across restarts
 - **2FA**: One-time PIN verification for Blink's two-factor auth
 - **Live view recovery**: Reconnects a live view that drops, ends before video arrives, or gets no video from Blink, and logs Blink's reason when it refuses one
@@ -236,9 +242,9 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 | `hide-privacy-switch`              | boolean | `false`            | Hide privacy mode switch                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `hide-cameras`                     | boolean | `false`            | Removes cameras from HomeKit. Rooms, automations, scenes, and custom names will not be restored if toggled back off                                                                                                                                                                                                                                                                                                                                            |
 | `hide-doorbells`                   | boolean | `false`            | Removes doorbells from HomeKit and stops looking for them. Rooms, automations, scenes, and custom names will not be restored if toggled back off                                                                                                                                                                                                                                                                                                               |
-| `enable-liveview`                  | boolean | `true`             | Enable IMMI live view streaming                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `enable-liveview`                  | boolean | `true`             | Enable live view streaming                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `enable-audio`                     | boolean | `false`            | Enable one-way audio in Live View. Also requires Audio Streaming in the Blink app under Device Settings → Privacy                                                                                                                                                                                                                                                                                                                                              |
-| `liveview-transcode`               | boolean | `false`            | Re-encode IMMI Live View video with a keyframe every 2 seconds at the resolution and bitrate HomeKit negotiated, instead of passing the camera's H.264 through. Fixes a Live View that spins after packet loss and quality changes that have no effect, at the cost of CPU on the Homebridge host (about half a core per stream on a Raspberry Pi)                                                                                                             |
+| `liveview-transcode`               | boolean | `false`            | Re-encode IMMI and WebRTC Live View video with a keyframe every 2 seconds at the resolution and bitrate HomeKit negotiated, instead of passing the camera's H.264 through. Fixes a Live View that spins after packet loss and quality changes that have no effect, at the cost of CPU on the Homebridge host (about half a core per stream on a Raspberry Pi)                                                                                                  |
 | `audio-filter`                     | string  | `""`               | Optional ffmpeg audio filtergraph for Live View audio, passed verbatim to `-af` (e.g. `volume=2.0,alimiter=limit=0.95` to double volume without clipping). Blank leaves audio unprocessed. Requires `enable-audio`                                                                                                                                                                                                                                             |
 | `stream-address`                   | string  | `""`               | Advanced. Local IPv4 address HomeKit should use as the camera address for Live View. Blank picks the interface on the same subnet as the Home controller (useful on Docker/VM or multi-interface hosts). Ignored with a warning if the address is not on this host                                                                                                                                                                                             |
 | `lv-save`                          | boolean | `false`            | Save Live View clips to Blink cloud                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -261,7 +267,7 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 
 ### Prerequisites
 
-- Node.js 22.10.0+, 24.0.0+, or 26.0.0+
+- Node.js 22.12.0+, 24.0.0+, or 26.0.0+
 - Homebridge 1.8.0+ or 2.0.0+
 
 FFmpeg is bundled via the [`ffmpeg-for-homebridge`](https://github.com/homebridge/ffmpeg-for-homebridge) dependency. No separate install is needed, and it ships with `libfdk_aac` enabled for AAC-ELD audio.
@@ -311,7 +317,7 @@ Commits must follow [Conventional Commits](https://www.conventionalcommits.org/e
 
 ### No Audio in Live View
 
-One-way audio is supported on IMMI cameras (Mini, Mini 2, Mini 2K+, Outdoor/Indoor, Doorbell, Wired Floodlight) and on XT / XT2 cameras over RTSP. A camera with no microphone, or with Audio Streaming disabled in the Blink app, streams video only.
+One-way audio is supported on IMMI cameras (Mini, Mini 2, Mini 2K+, Outdoor/Indoor, Doorbell, Wired Floodlight), on XT / XT2 cameras over RTSP or WebRTC, and on the Mini Pan-Tilt 2K+ over WebRTC. A camera with no microphone, or with Audio Streaming disabled in the Blink app, streams video only.
 
 Audio is opt-in. To enable it:
 
@@ -369,7 +375,7 @@ Look for `Blink push notifications connected` after the last start. If the log s
 
 ### Live View refused by Blink
 
-The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. The Blink Mini Pan-Tilt 2K+ always gets `Mini is offline` (code 1929). It streams over WebRTC, which the plugin does not support yet (in the works). For other cameras, check that the camera is online in the Blink app.
+The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. Check that the camera is online in the Blink app. Cameras that stream over WebRTC log `LiveView: could not open` with the reason instead.
 
 ### Log says a device type is not in the known list
 
