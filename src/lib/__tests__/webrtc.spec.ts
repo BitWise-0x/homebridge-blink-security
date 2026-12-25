@@ -72,6 +72,12 @@ class FakeCamera {
     return `ws://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
 
+  get openSockets(): number {
+    return [...this.server.clients].filter(
+      client => client.readyState === client.OPEN
+    ).length;
+  }
+
   methods(): string[] {
     return this.messages.map(message => message.method);
   }
@@ -468,6 +474,30 @@ describe('WebRtcStream', () => {
     await vi.waitFor(() => expect(camera.methods()).toContain('close'));
     expect(camera.messages.at(-1)!.body.session_id).toBe('session-1');
     expect(stream.onEnded).not.toHaveBeenCalled();
+  });
+
+  it('keeps the signalling open for Blink to read the close', async () => {
+    const timeout = vi.spyOn(globalThis, 'setTimeout');
+    await open().start();
+    await stream.stop();
+    const linger = timeout.mock.calls.filter(call => call[1] === 2_000).at(-1);
+    timeout.mockRestore();
+
+    await vi.waitFor(() => expect(camera.methods()).toContain('close'));
+    expect(camera.openSockets).toBe(1);
+    (linger![0] as () => void)();
+    await vi.waitFor(() => expect(camera.openSockets).toBe(0));
+  });
+
+  it('closes the signalling at once without a session', async () => {
+    camera.onOffer = () => undefined;
+    const started = open()
+      .start()
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(camera.methods()).toContain('live_view'));
+    await stream.stop();
+    await started;
+    await vi.waitFor(() => expect(camera.openSockets).toBe(0));
   });
 
   it('ends a stream that nobody starts', async () => {

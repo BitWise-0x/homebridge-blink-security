@@ -100,7 +100,7 @@ function sourceHost(source: LiveViewSource): string {
 export const CONFIGURED_ACCESSORIES = new WeakSet<object>();
 
 const WEBRTC_BUSY = /\(code 41\b/;
-const WEBRTC_UNANSWERED = /^WebRTC answer timed out/;
+const WEBRTC_UNANSWERED = /^(WebRTC answer|Opening handshake has) timed out/;
 const RMS_RELAY = /^immis:\/\/[^/]+\.rms\.blink\.amazon\.dev[:/]/;
 
 export class BlinkCameraDelegate implements CameraStreamingDelegate {

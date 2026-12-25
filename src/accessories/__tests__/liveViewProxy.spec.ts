@@ -787,10 +787,15 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
       it('waits for the camera to be free', async () => {
         const { camera, log, open } = await makeClosedView();
         vi.mocked(camera.signallingEndpoint).mockClear();
-        webRtc.failures = [BUSY, UNANSWERED, BUSY];
+        webRtc.failures = [
+          BUSY,
+          UNANSWERED,
+          'Opening handshake has timed out',
+          BUSY,
+        ];
         await expect(open()).resolves.toMatchObject({ isWebRtc: true });
-        expect(webRtc.streams).toHaveLength(4);
-        expect(camera.signallingEndpoint).toHaveBeenCalledTimes(4);
+        expect(webRtc.streams).toHaveLength(5);
+        expect(camera.signallingEndpoint).toHaveBeenCalledTimes(5);
         expect(log.info).toHaveBeenCalledWith(
           expect.stringContaining('still busy')
         );

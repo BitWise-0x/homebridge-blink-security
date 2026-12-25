@@ -36,6 +36,9 @@ const WINDOWS_PORTS_OPEN_MS = 500;
 // Held packets go out in batches: ffmpeg's socket buffer is small.
 const DRAIN_PACKETS = 32;
 const DRAIN_INTERVAL_MS = 5;
+// Blink can miss a close message when the socket closes right behind it, and
+// then keeps the camera busy for up to 27 s.
+const CLOSE_LINGER_MS = 2_000;
 // Blink's close code for a session that reached its full length.
 const SESSION_OVER_CODE = 10;
 
@@ -430,8 +433,10 @@ export class WebRtcStream {
     this.keyframeTimers.forEach(timer => clearTimeout(timer));
     if (this.sessionId) {
       this.send('close', { reason: { code: 0, text: '' } });
+      setTimeout(() => this.socket?.close(), CLOSE_LINGER_MS).unref();
+    } else {
+      this.socket?.close();
     }
-    this.socket?.close();
     this.udp?.close();
     this.log.debug(
       `${this.name} - WebRTC: stopped after ${this.elapsed}, ` +
