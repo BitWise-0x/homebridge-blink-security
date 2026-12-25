@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.9...v2.5.0) (2026-12-25)
+
+### NEW! Features
+
+* **liveview:** add WebRTC live view for the Mini Pan-Tilt 2K+ ([8975b2d](https://github.com/BitWise-0x/homebridge-blink-security/commit/8975b2d9ce3175267830951000681d0ba4e61fcf)), references [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+
+### Bug Fixes
+
+* **liveview:** let Blink read the close of a WebRTC view ([3c97371](https://github.com/BitWise-0x/homebridge-blink-security/commit/3c97371c46cb4c34fef4b3f5c09889c5101fb444))
+* **liveview:** mask SRTP keys and addresses in ffmpeg log lines ([a791b90](https://github.com/BitWise-0x/homebridge-blink-security/commit/a791b9029f26c8193fd4d911b1fc6fd88036328a))
+* **release:** publish the 2.5.0-beta.3 changes ([dc6ad2b](https://github.com/BitWise-0x/homebridge-blink-security/commit/dc6ad2b71c4525231f324f0eedb8db85a183ccc8))
+* **liveview:** read the H.264 parameters without a dynamic pattern ([7f944df](https://github.com/BitWise-0x/homebridge-blink-security/commit/7f944df78f7dffc03cf7f348a65b7129774923d7))
+* require Node 22.12 or later ([c5a74e4](https://github.com/BitWise-0x/homebridge-blink-security/commit/c5a74e4d3c889318716251cc58f6e5cabcb65023))
+* **liveview:** start WebRTC views on the first keyframe and wait out a busy camera ([71fe079](https://github.com/BitWise-0x/homebridge-blink-security/commit/71fe079d32db9a3ea2cc11afe13c95fbc50dfd7d))
+* **liveview:** stream RMS relay cameras over WebRTC ([2417f8e](https://github.com/BitWise-0x/homebridge-blink-security/commit/2417f8e85f1e4a19464c589f330333cdeb4af5de)), references [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+
 ## [2.5.0-beta.7](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.6...v2.5.0-beta.7) (2026-12-25)
 
 ### Bug Fixes
