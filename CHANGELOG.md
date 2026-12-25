@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.3](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.2...v2.5.0-beta.3) (2026-12-25)
+
+### Bug Fixes
+
+* **liveview:** stream RMS relay cameras over WebRTC ([2417f8e](https://github.com/BitWise-0x/homebridge-blink-security/commit/2417f8e85f1e4a19464c589f330333cdeb4af5de)), references [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+
 ## [2.5.0-beta.2](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.1...v2.5.0-beta.2) (2026-12-25)
 
 ### Bug Fixes
