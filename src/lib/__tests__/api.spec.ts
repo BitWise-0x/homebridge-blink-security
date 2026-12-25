@@ -436,7 +436,8 @@ describe('BlinkApi', () => {
       await api.getMediaChange();
       await api.getMediaChange();
       const lines = (log.debug as ReturnType<typeof vi.fn>).mock.calls.filter(
-        ([line]) => String(line).includes('cdn.example.com')
+        ([line]) =>
+          String(line).startsWith('Media URL on cdn.example.com ignored')
       );
       expect(lines).toHaveLength(1);
     });
