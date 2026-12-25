@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.5](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.4...v2.5.0-beta.5) (2026-12-25)
+
+### Bug Fixes
+
+* **liveview:** start WebRTC views on the first keyframe and wait out a busy camera ([71fe079](https://github.com/BitWise-0x/homebridge-blink-security/commit/71fe079d32db9a3ea2cc11afe13c95fbc50dfd7d))
+
 ## [2.5.0-beta.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.3...v2.5.0-beta.4) (2026-12-25)
 
 ### Bug Fixes
