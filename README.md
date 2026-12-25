@@ -267,7 +267,7 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 
 ### Prerequisites
 
-- Node.js 22.10.0+, 24.0.0+, or 26.0.0+
+- Node.js 22.12.0+, 24.0.0+, or 26.0.0+
 - Homebridge 1.8.0+ or 2.0.0+
 
 FFmpeg is bundled via the [`ffmpeg-for-homebridge`](https://github.com/homebridge/ffmpeg-for-homebridge) dependency. No separate install is needed, and it ships with `libfdk_aac` enabled for AAC-ELD audio.
