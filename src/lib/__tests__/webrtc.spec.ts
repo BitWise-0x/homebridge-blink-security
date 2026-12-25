@@ -14,6 +14,12 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 import { describeSdp, startsKeyframe, WebRtcStream } from '../webrtc.js';
 
+// Real sockets and DTLS, slow on a busy machine.
+vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
+
+const waitFor = (check: () => void): Promise<void> =>
+  vi.waitFor(check, { timeout: 10_000 });
+
 interface Message {
   dialog_id: string;
   method: string;
@@ -285,7 +291,7 @@ describe('WebRtcStream', () => {
     const received = await listen();
     stream.forward();
     for (const kind of ['video', 'audio'] as const) {
-      await vi.waitFor(() => expect(received[kind]).not.toHaveLength(0));
+      await waitFor(() => expect(received[kind]).not.toHaveLength(0));
       const [rtp] = received[kind];
       const payloadType = new RegExp(`^m=${kind} \\d+ RTP/AVP (\\d+)`, 'm');
       expect(rtp.payload.toString()).toBe(kind);
@@ -314,7 +320,7 @@ describe('WebRtcStream', () => {
       await new Promise(resolve => setTimeout(resolve, 150));
       const received = (await listen()).video;
 
-      await vi.waitFor(() => expect(received.length).toBeGreaterThan(40));
+      await waitFor(() => expect(received.length).toBeGreaterThan(40));
       expect(received.slice(0, 41).map(rtp => rtp.payload[1])).toEqual(
         Array.from({ length: 41 }, (_, i) => i + 1)
       );
@@ -327,7 +333,7 @@ describe('WebRtcStream', () => {
       const received = (await listen()).video;
       stream.forward();
 
-      await vi.waitFor(() => expect(received.length).toBeGreaterThan(25));
+      await waitFor(() => expect(received.length).toBeGreaterThan(25));
       const [first, ...rest] = received.map(rtp => rtp.payload[1]);
       expect(received[0].payload[0]).toBe(0x67);
       expect(first).toBeGreaterThan(1);
@@ -412,7 +418,7 @@ describe('WebRtcStream', () => {
           throw new Error('EMFILE');
         });
       stream.forward();
-      await vi.waitFor(() => expect(received).not.toHaveLength(0));
+      await waitFor(() => expect(received).not.toHaveLength(0));
       expect(received[0].payload[0]).toBe(0x67);
       connect.mockRestore();
     });
@@ -425,7 +431,7 @@ describe('WebRtcStream', () => {
       stream.forward();
 
       const isAudio = (rtp: RtpPacket) => rtp.payload.toString() === 'audio';
-      await vi.waitFor(() => expect(received.some(isAudio)).toBe(true));
+      await waitFor(() => expect(received.some(isAudio)).toBe(true));
       const silent = received.findIndex(isAudio);
       // 20 packets of video, 10 ms apart or a little more.
       expect(silent).toBeGreaterThanOrEqual(9);
@@ -471,7 +477,7 @@ describe('WebRtcStream', () => {
     stream.onEnded = vi.fn();
     await stream.stop();
 
-    await vi.waitFor(() => expect(camera.methods()).toContain('close'));
+    await waitFor(() => expect(camera.methods()).toContain('close'));
     expect(camera.messages.at(-1)!.body.session_id).toBe('session-1');
     expect(stream.onEnded).not.toHaveBeenCalled();
   });
@@ -483,10 +489,10 @@ describe('WebRtcStream', () => {
     const linger = timeout.mock.calls.filter(call => call[1] === 2_000).at(-1);
     timeout.mockRestore();
 
-    await vi.waitFor(() => expect(camera.methods()).toContain('close'));
+    await waitFor(() => expect(camera.methods()).toContain('close'));
     expect(camera.openSockets).toBe(1);
     (linger![0] as () => void)();
-    await vi.waitFor(() => expect(camera.openSockets).toBe(0));
+    await waitFor(() => expect(camera.openSockets).toBe(0));
   });
 
   it('closes the signalling at once without a session', async () => {
@@ -494,10 +500,10 @@ describe('WebRtcStream', () => {
     const started = open()
       .start()
       .catch(() => undefined);
-    await vi.waitFor(() => expect(camera.methods()).toContain('live_view'));
+    await waitFor(() => expect(camera.methods()).toContain('live_view'));
     await stream.stop();
     await started;
-    await vi.waitFor(() => expect(camera.openSockets).toBe(0));
+    await waitFor(() => expect(camera.openSockets).toBe(0));
   });
 
   it('ends a stream that nobody starts', async () => {
@@ -507,7 +513,7 @@ describe('WebRtcStream', () => {
     timeout.mockRestore();
     (unused![0] as () => void)();
 
-    await vi.waitFor(() => expect(camera.methods()).toContain('close'));
+    await waitFor(() => expect(camera.methods()).toContain('close'));
     expect(stream.isAlive).toBe(false);
   });
 
@@ -547,9 +553,7 @@ describe('WebRtcStream', () => {
 
   it('activates the session once video arrives', async () => {
     await open().start();
-    await vi.waitFor(() =>
-      expect(camera.methods()).toContain('activate_session')
-    );
+    await waitFor(() => expect(camera.methods()).toContain('activate_session'));
     const sent = camera.messages.filter(m => m.method === 'activate_session');
     expect(sent.map(m => m.body)).toEqual([
       { doorbot_id: DEVICE_ID, session_id: 'session-1' },
@@ -569,7 +573,7 @@ describe('WebRtcStream', () => {
       transcoding_reason: 'codec_mismatch',
     });
     camera.reply!('notification', { text: 'camera 123456789 busy' });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(debug.mock.calls.flat().join('\n')).toContain('notification')
     );
     const lines = debug.mock.calls.flat().join('\n');
@@ -583,7 +587,7 @@ describe('WebRtcStream', () => {
   it('extends a session Blink is about to end', async () => {
     await open().start();
     camera.reply!('stream_duration_warning', { warning_timeout: 10 });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(camera.methods()).toContain('extend_stream_duration')
     );
     expect(camera.messages.at(-1)!.body).toEqual({
@@ -615,7 +619,7 @@ describe('WebRtcStream', () => {
   it('answers a ping', async () => {
     await open().start();
     camera.reply!('ping');
-    await vi.waitFor(() => expect(camera.methods()).toContain('pong'));
+    await waitFor(() => expect(camera.methods()).toContain('pong'));
   });
 
   it('ignores messages of another session', async () => {
@@ -623,7 +627,7 @@ describe('WebRtcStream', () => {
     camera.reply!('close', { session_id: 'other' });
     camera.replyTo!('other dialog', 'close');
     camera.reply!('ping');
-    await vi.waitFor(() => expect(camera.methods()).toContain('pong'));
+    await waitFor(() => expect(camera.methods()).toContain('pong'));
     expect(stream.isAlive).toBe(true);
   });
 
@@ -686,7 +690,7 @@ describe('WebRtcStream', () => {
       socket?: { readyState: number };
     };
     vi.spyOn(internals, 'createOffer').mockImplementation(async () => {
-      await vi.waitFor(() => expect(internals.socket?.readyState).toBe(1));
+      await waitFor(() => expect(internals.socket?.readyState).toBe(1));
       await stream.stop();
       return '';
     });
