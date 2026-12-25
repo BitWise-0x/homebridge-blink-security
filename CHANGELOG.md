@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.3...v2.5.0-beta.4) (2026-12-25)
+
+### Bug Fixes
+
+* **release:** publish the 2.5.0-beta.3 changes ([dc6ad2b](https://github.com/BitWise-0x/homebridge-blink-security/commit/dc6ad2b71c4525231f324f0eedb8db85a183ccc8))
+
 ## [2.5.0-beta.3](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.2...v2.5.0-beta.3) (2026-12-25)
 
 ### Bug Fixes
