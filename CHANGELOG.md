@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.9...v2.5.0-beta.1) (2026-12-25)
+
+### NEW! Features
+
+* **liveview:** add WebRTC live view for the Mini Pan-Tilt 2K+ ([8975b2d](https://github.com/BitWise-0x/homebridge-blink-security/commit/8975b2d9ce3175267830951000681d0ba4e61fcf)), references [#138](https://github.com/BitWise-0x/homebridge-blink-security/issues/138)
+
 ## [2.4.9](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.8...v2.4.9) (2026-12-25)
 
 ### Bug Fixes
