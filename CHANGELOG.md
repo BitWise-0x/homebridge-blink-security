@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.7](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.6...v2.5.0-beta.7) (2026-12-25)
+
+### Bug Fixes
+
+* **liveview:** read the H.264 parameters without a dynamic pattern ([7f944df](https://github.com/BitWise-0x/homebridge-blink-security/commit/7f944df78f7dffc03cf7f348a65b7129774923d7))
+
 ## [2.5.0-beta.6](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.5...v2.5.0-beta.6) (2026-12-25)
 
 ### Bug Fixes
