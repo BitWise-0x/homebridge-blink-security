@@ -100,6 +100,7 @@ function sourceHost(source: LiveViewSource): string {
 export const CONFIGURED_ACCESSORIES = new WeakSet<object>();
 
 const WEBRTC_BUSY = /\(code 41\b/;
+const WEBRTC_UNANSWERED = /^WebRTC answer timed out/;
 const RMS_RELAY = /^immis:\/\/[^/]+\.rms\.blink\.amazon\.dev[:/]/;
 
 export class BlinkCameraDelegate implements CameraStreamingDelegate {
@@ -126,6 +127,8 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   // served without asking until that session ends.
   private rmsHoldUntil = 0;
   private webRtcFailures = 0;
+  // Views that kept the camera, for when the last of them ended.
+  private webRtcViews = new Set<WebRtcStream>();
   private ongoingSessions = new Map<string, ChildProcess>();
   private streamTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private streamStartTimes = new Map<string, number>();
@@ -147,6 +150,10 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
   // Blink's liveview session length when its answer omits `duration`.
   private static readonly DEFAULT_LIVEVIEW_SECONDS = 300;
   private static readonly MAX_WEBRTC_FAILURES = 3;
+  // After a WebRTC view a camera can refuse or ignore the next one for up to
+  // 27 s, measured on an XT.
+  private static readonly WEBRTC_RELEASE_MS = 30_000;
+  private static readonly WEBRTC_RETRY_MS = 1_500;
   private lastForcedRefresh = 0;
   // Set by shutdown(). Async stream paths check it after every suspension
   // point so a retry parked in a sleep cannot resurrect ffmpeg children or
@@ -1336,7 +1343,56 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     }
   }
 
+  /** Open a WebRTC view, waiting for the camera to be done with the last. */
   private async openWebRtc(
+    endpoint: SignallingEndpoint,
+    opening: Opening
+  ): Promise<ProxySession | undefined> {
+    let next: SignallingEndpoint | undefined = endpoint;
+    let waiting = false;
+    for (;;) {
+      try {
+        return await this.startWebRtc(next, opening);
+      } catch (err) {
+        const reason = describeError(err);
+        const mayRelease =
+          WEBRTC_BUSY.test(reason) || WEBRTC_UNANSWERED.test(reason);
+        if (mayRelease && this.webRtcJustEnded()) {
+          if (!waiting) {
+            waiting = true;
+            this.log.info(
+              `${this.blinkCamera.name} - LiveView: camera still busy with the last view, trying again`
+            );
+          }
+          await sleep(BlinkCameraDelegate.WEBRTC_RETRY_MS);
+          if (!opening.wanted()) {
+            return undefined;
+          }
+          // Without one, Blink's refusal is the error to report.
+          next = await this.blinkCamera
+            .signallingEndpoint()
+            .catch(() => undefined);
+          if (next) {
+            continue;
+          }
+        }
+        this.countWebRtcFailure(err);
+        throw err;
+      }
+    }
+  }
+
+  private webRtcJustEnded(): boolean {
+    const since = Date.now() - BlinkCameraDelegate.WEBRTC_RELEASE_MS;
+    for (const view of this.webRtcViews) {
+      if (view.endedAt !== undefined && view.endedAt <= since) {
+        this.webRtcViews.delete(view);
+      }
+    }
+    return [...this.webRtcViews].some(view => view.endedAt !== undefined);
+  }
+
+  private async startWebRtc(
     endpoint: SignallingEndpoint,
     { sessionID, wanted }: Opening
   ): Promise<ProxySession | undefined> {
@@ -1354,11 +1410,12 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     this.openingStreams.set(sessionID, proxyServer);
     try {
       await proxyServer.start();
+      this.webRtcViews.add(proxyServer);
     } catch (err) {
       if (!wanted()) {
+        this.webRtcViews.add(proxyServer);
         return undefined;
       }
-      this.countWebRtcFailure(err);
       throw err;
     } finally {
       this.openingStreams.delete(sessionID);

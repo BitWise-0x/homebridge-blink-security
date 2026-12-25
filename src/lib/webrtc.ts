@@ -6,11 +6,13 @@ import {
   type MediaStreamTrack,
   RTCPeerConnection,
   RTCRtpCodecParameters,
+  RtpHeader,
+  RtpPacket,
 } from 'werift';
 
 import { reservePorts } from '@homebridge/camera-utils';
 
-import { logSafe, withTimeout } from './utils.js';
+import { logSafe, sleep, withTimeout } from './utils.js';
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const ANSWER_TIMEOUT_MS = 12_000;
@@ -27,11 +29,28 @@ const VIDEO_STALL_MS = 10_000;
 const DEFAULT_PING_SECONDS = 10;
 const KEYFRAME_INTERVAL_MS = 4_000;
 const MAX_QUEUED_CANDIDATES = 64;
+const MAX_HELD_BYTES = 8 * 1024 * 1024;
+const PORT_POLL_MS = 25;
+const PORTS_OPEN_MS = 3_000;
+const WINDOWS_PORTS_OPEN_MS = 500;
+// Held packets go out in batches: ffmpeg's socket buffer is small.
+const DRAIN_PACKETS = 32;
+const DRAIN_INTERVAL_MS = 5;
 // Blink's close code for a session that reached its full length.
 const SESSION_OVER_CODE = 10;
 
 const VIDEO_PAYLOAD_TYPE = 96;
 const AUDIO_PAYLOAD_TYPE = 111;
+const H264_IDR = 5;
+const H264_SPS = 7;
+const H264_STAP_A = 24;
+const H264_FU_A = 28;
+// 20 ms of silence, and its length on Opus's 48 kHz RTP clock.
+const OPUS_SILENCE = Buffer.from([0xf8, 0xff, 0xfe]);
+const OPUS_SILENCE_MS = 20;
+const OPUS_SILENCE_TICKS = 960;
+// An RTCP receiver report about nothing, which ffmpeg ignores.
+const EMPTY_RTCP = Buffer.from([0x80, 0xc9, 0, 1, 0, 0, 0, 0]);
 
 /** Where and as whom to signal. */
 export interface SignallingEndpoint {
@@ -44,6 +63,12 @@ export interface WebRtcStreamOptions {
   audio: boolean;
   name: string;
   log: Logger;
+}
+
+interface HeldPacket {
+  kind: 'audio' | 'video';
+  packet: RtpPacket;
+  at: number;
 }
 
 interface SignallingMessage {
@@ -143,6 +168,82 @@ function h264Parameters(sdp: string): string | undefined {
     : undefined;
 }
 
+/** Whether an H.264 RTP payload carries the first bytes of a keyframe. */
+export function startsKeyframe(payload: Buffer): boolean {
+  const isKey = (header: number) =>
+    (header & 0x1f) === H264_SPS || (header & 0x1f) === H264_IDR;
+  switch (payload[0] & 0x1f) {
+    case H264_STAP_A:
+      for (
+        let o = 1;
+        o + 2 < payload.length;
+        o += 2 + payload.readUInt16BE(o)
+      ) {
+        if (isKey(payload[o + 2])) {
+          return true;
+        }
+      }
+      return false;
+    case H264_FU_A:
+      return (payload[1] & 0x80) !== 0 && isKey(payload[1]);
+    default:
+      return isKey(payload[0]);
+  }
+}
+
+/**
+ * Whether a local UDP port is closed, which it answers with an error. macOS
+ * reports only some of those to a socket that is used again.
+ */
+async function refusesPackets(port: number): Promise<boolean> {
+  const probe = dgram.createSocket('udp4');
+  let refused = false;
+  probe.on('error', () => {
+    refused = true;
+  });
+  try {
+    await new Promise<void>(resolve => {
+      probe.once('error', () => resolve());
+      probe.connect(port, '127.0.0.1', () => resolve());
+    });
+    probe.send(EMPTY_RTCP, err => {
+      refused ||= Boolean(err);
+    });
+    await sleep(PORT_POLL_MS);
+    // A busy process runs the timer first; let the answer in.
+    await new Promise(resolve => setImmediate(resolve));
+    return refused;
+  } finally {
+    probe.close();
+  }
+}
+
+/**
+ * Silence for the time between the first video and the first audio: ffmpeg
+ * starts both at zero, whenever they arrived.
+ */
+function leadingSilence(held: HeldPacket[]): HeldPacket[] {
+  const audio = held.find(({ kind }) => kind === 'audio');
+  const video = held.find(({ kind }) => kind === 'video');
+  if (!audio || !video) {
+    return [];
+  }
+  const count = Math.round((audio.at - video.at) / OPUS_SILENCE_MS);
+  const { sequenceNumber, timestamp, ssrc } = audio.packet.header;
+  return Array.from({ length: Math.max(0, count) }, (_, i) => ({
+    kind: 'audio',
+    at: video.at,
+    packet: new RtpPacket(
+      new RtpHeader({
+        ssrc,
+        sequenceNumber: (sequenceNumber - count + i) & 0xffff,
+        timestamp: (timestamp - (count - i) * OPUS_SILENCE_TICKS) >>> 0,
+      }),
+      OPUS_SILENCE
+    ),
+  }));
+}
+
 /**
  * A camera's WebRTC live view, handed to ffmpeg as RTP on local UDP ports.
  *
@@ -180,13 +281,20 @@ export class WebRtcStream {
   private requestKeyframe?: () => void;
   private videoPort = 0;
   private audioPort = 0;
-  private forwarding = false;
+  // Media from the last keyframe on, until ffmpeg can take it: the next
+  // keyframe is seconds away and the camera ignores requests for one.
+  private held: HeldPacket[] = [];
+  private heldBytes = 0;
+  private heldFrom?: number;
+  private flow: 'holding' | 'draining' | 'live' = 'holding';
   private startedAt = 0;
   private videoPackets = 0;
   private audioPackets = 0;
   private sendsAudio = false;
   private started = false;
   private ended = false;
+  /** When the session ended, on either side. */
+  endedAt?: number;
 
   constructor(endpoint: SignallingEndpoint, options: WebRtcStreamOptions) {
     this.endpoint = endpoint;
@@ -290,9 +398,16 @@ export class WebRtcStream {
 
   /** Start sending media to ffmpeg, which must already be running. */
   forward(): void {
-    this.forwarding = true;
     clearTimeout(this.unusedTimer);
-    // ffmpeg may still be opening its ports, so the first requests repeat.
+    void this.waitForPorts()
+      .catch((err: unknown) =>
+        this.log.debug(`${this.name} - WebRTC: port check: ${errorText(err)}`)
+      )
+      .then(() => {
+        this.flow = 'draining';
+        this.held.unshift(...leadingSilence(this.held));
+        this.drain();
+      });
     this.keyframeTimers = [
       ...[250, 1_000, 2_000].map(ms =>
         setTimeout(() => this.requestKeyframe?.(), ms)
@@ -306,6 +421,8 @@ export class WebRtcStream {
       return;
     }
     this.ended = true;
+    this.endedAt = Date.now();
+    this.held = [];
     this.waiting?.reject(new Error('stopped while starting'));
     clearInterval(this.pingTimer);
     clearTimeout(this.videoTimer);
@@ -430,21 +547,83 @@ export class WebRtcStream {
       } else if (this.audioPackets++ === 0 && this.videoPackets > 0) {
         this.waiting?.resolve();
       }
-      if (!this.forwarding) {
+      if (this.flow === 'live') {
+        this.sendRtp(kind, packet);
+      } else {
+        this.hold({ kind, packet, at: Date.now() });
+      }
+    });
+  }
+
+  private sendRtp(kind: 'audio' | 'video', packet: RtpPacket): void {
+    const video = kind === 'video';
+    packet.header.payloadType = video ? VIDEO_PAYLOAD_TYPE : AUDIO_PAYLOAD_TYPE;
+    this.udp?.send(
+      packet.serialize(),
+      video ? this.videoPort : this.audioPort,
+      '127.0.0.1',
+      // A packet the host drops is a packet lost, not the end of the view.
+      () => undefined
+    );
+  }
+
+  private hold(item: HeldPacket): void {
+    if (this.flow === 'holding') {
+      const { header, payload } = item.packet;
+      if (
+        item.kind === 'video' &&
+        header.timestamp !== this.heldFrom &&
+        startsKeyframe(payload)
+      ) {
+        this.held = [];
+        this.heldBytes = 0;
+        this.heldFrom = header.timestamp;
+      } else if (this.held.length === 0) {
+        // Nothing before the first keyframe is decodable.
         return;
       }
-      const video = kind === 'video';
-      packet.header.payloadType = video
-        ? VIDEO_PAYLOAD_TYPE
-        : AUDIO_PAYLOAD_TYPE;
-      this.udp?.send(
-        packet.serialize(),
-        video ? this.videoPort : this.audioPort,
-        '127.0.0.1',
-        // A packet the host drops is a packet lost, not the end of the view.
-        () => undefined
-      );
-    });
+      this.heldBytes += payload.length;
+      if (this.heldBytes > MAX_HELD_BYTES) {
+        this.held = [];
+        return;
+      }
+    }
+    this.held.push(item);
+  }
+
+  private drain(): void {
+    if (this.ended) {
+      return;
+    }
+    this.held
+      .splice(0, DRAIN_PACKETS)
+      .forEach(({ kind, packet }) => this.sendRtp(kind, packet));
+    if (this.held.length > 0) {
+      setTimeout(() => this.drain(), DRAIN_INTERVAL_MS);
+    } else {
+      this.flow = 'live';
+    }
+  }
+
+  /**
+   * Wait until ffmpeg has opened its ports, the RTCP port of its last stream
+   * being the last of them.
+   */
+  private async waitForPorts(): Promise<void> {
+    if (process.platform === 'win32') {
+      // Node may not report a closed port there.
+      await sleep(WINDOWS_PORTS_OPEN_MS);
+      return;
+    }
+    const port = (this.hasAudio ? this.audioPort : this.videoPort) + 1;
+    const deadline = Date.now() + PORTS_OPEN_MS;
+    while (
+      !this.ended &&
+      Date.now() < deadline &&
+      (await refusesPackets(port))
+    ) {
+      // Each try takes PORT_POLL_MS.
+    }
   }
 
   private watchVideo(): void {

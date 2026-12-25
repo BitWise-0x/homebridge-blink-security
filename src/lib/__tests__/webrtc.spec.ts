@@ -12,7 +12,7 @@ import {
 } from 'werift';
 import { WebSocketServer, type WebSocket } from 'ws';
 
-import { describeSdp, WebRtcStream } from '../webrtc.js';
+import { describeSdp, startsKeyframe, WebRtcStream } from '../webrtc.js';
 
 interface Message {
   dialog_id: string;
@@ -36,6 +36,10 @@ class FakeCamera {
   /** Packets of video before the first audio, 10 ms apart. */
   audioAfter = Infinity;
   audioPackets = 0;
+  /** The payload of each video packet. */
+  video: (sequence: number) => Buffer = () => Buffer.from('video');
+  /** Which packet of its frame each one is, from 1. */
+  partOfFrame: (sequence: number) => number = () => 1;
   onOffer?: (reply: Reply) => void;
   reply?: Reply;
   replyTo?: (dialog: string, method: string) => void;
@@ -146,30 +150,54 @@ class FakeCamera {
         return;
       }
       sequence++;
-      videoTrack.writeRtp(packet(sequence, 3000, 'video'));
+      const rtp = packet(sequence, 3000, this.video(sequence));
+      rtp.header.timestamp -= 3000 * (this.partOfFrame(sequence) - 1);
+      videoTrack.writeRtp(rtp);
       if (this.sendsAudio || sequence > this.audioAfter) {
         this.audioPackets++;
-        audioTrack.writeRtp(packet(sequence, 960, 'audio'));
+        audioTrack.writeRtp(packet(sequence, 960, Buffer.from('audio')));
       }
     }, 10);
   }
 }
 
-function packet(sequence: number, step: number, text: string): RtpPacket {
+function packet(sequence: number, step: number, payload: Buffer): RtpPacket {
   return new RtpPacket(
     new RtpHeader({
       sequenceNumber: sequence,
       timestamp: sequence * step,
       payloadType: 100,
     }),
-    Buffer.from(text)
+    payload
   );
 }
+
+describe('startsKeyframe', () => {
+  it.each([
+    ['an SPS', [0x67, 1], true],
+    ['an IDR slice', [0x65, 1], true],
+    ['the start of a fragmented IDR slice', [0x7c, 0x85, 1], true],
+    ['a later fragment of an IDR slice', [0x7c, 0x05, 1], false],
+    ['the start of another fragmented slice', [0x5c, 0x81, 1], false],
+    [
+      'an SPS after a delimiter in one packet',
+      [0x78, 0, 1, 9, 0, 1, 0x67],
+      true,
+    ],
+    ['other parts in one packet', [0x78, 0, 1, 9, 0, 1, 0x41], false],
+    ['a truncated aggregate', [0x78, 0], false],
+    ['another slice', [0x41, 1], false],
+    ['nothing', [], false],
+  ])('for %s', (_name, bytes, expected) => {
+    expect(startsKeyframe(Buffer.from(bytes))).toBe(expected);
+  });
+});
 
 describe('WebRtcStream', () => {
   let camera: FakeCamera;
   let stream: WebRtcStream;
   let debug: ReturnType<typeof vi.fn>;
+  const sockets: dgram.Socket[] = [];
 
   function open(audio = false): WebRtcStream {
     stream = new WebRtcStream(
@@ -190,6 +218,7 @@ describe('WebRtcStream', () => {
   });
 
   afterEach(async () => {
+    sockets.splice(0).forEach(socket => socket.close());
     await stream.stop();
     await camera.close();
   });
@@ -214,33 +243,197 @@ describe('WebRtcStream', () => {
     expect(sdp).toMatch(/^a=candidate:/m);
   });
 
+  /** Take the ports ffmpeg would, and everything sent to them. */
+  async function listen(): Promise<Record<'video' | 'audio', RtpPacket[]>> {
+    const received = { video: [] as RtpPacket[], audio: [] as RtpPacket[] };
+    for (const [, kind, port] of stream.inputSdp.matchAll(
+      /^m=(video|audio) (\d+) /gm
+    )) {
+      for (const [offset, take] of [
+        [0, true],
+        [1, false],
+      ] as const) {
+        const socket = dgram.createSocket('udp4');
+        sockets.push(socket);
+        if (take) {
+          socket.on('message', data =>
+            received[kind as 'video' | 'audio'].push(
+              RtpPacket.deSerialize(data)
+            )
+          );
+        }
+        await new Promise<void>(resolve =>
+          socket.bind(Number(port) + offset, '127.0.0.1', resolve)
+        );
+      }
+    }
+    return received;
+  }
+
   it('forwards RTP to the ports its SDP names', async () => {
     camera.sendsAudio = true;
     await open(true).start();
     const sdp = stream.inputSdp;
     expect(sdp).toContain(`a=fmtp:96 ${H264_PARAMETERS}\r\n`);
 
-    const received = await Promise.all(
-      (['video', 'audio'] as const).map(async kind => {
-        const [, port, payloadType] = new RegExp(
-          `^m=${kind} (\\d+) RTP/AVP (\\d+)\\r$`,
-          'm'
-        ).exec(sdp)!;
-        const socket = dgram.createSocket('udp4');
-        await new Promise<void>(resolve =>
-          socket.bind(Number(port), '127.0.0.1', resolve)
+    const received = await listen();
+    stream.forward();
+    for (const kind of ['video', 'audio'] as const) {
+      await vi.waitFor(() => expect(received[kind]).not.toHaveLength(0));
+      const [rtp] = received[kind];
+      const payloadType = new RegExp(`^m=${kind} \\d+ RTP/AVP (\\d+)`, 'm');
+      expect(rtp.payload.toString()).toBe(kind);
+      expect(rtp.header.payloadType).toBe(Number(payloadType.exec(sdp)![1]));
+    }
+  });
+
+  describe('before ffmpeg is ready', () => {
+    // A keyframe of SPS, PPS and IDR every `interval` packets.
+    function sendKeyframes(interval: number): void {
+      const parts = [0x67, 0x68, 0x65];
+      camera.video = sequence =>
+        Buffer.from([parts[(sequence - 1) % interval] ?? 0x41, sequence]);
+      camera.partOfFrame = sequence => {
+        const part = (sequence - 1) % interval;
+        return part < parts.length ? part + 1 : 1;
+      };
+    }
+
+    it('keeps the media from the opening keyframe', async () => {
+      sendKeyframes(1_000);
+      await open().start();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      stream.forward();
+      // ffmpeg opens its ports a while after it was spawned.
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const received = (await listen()).video;
+
+      await vi.waitFor(() => expect(received.length).toBeGreaterThan(40));
+      expect(received.slice(0, 41).map(rtp => rtp.payload[1])).toEqual(
+        Array.from({ length: 41 }, (_, i) => i + 1)
+      );
+    });
+
+    it('keeps only the media from the latest keyframe', async () => {
+      sendKeyframes(20);
+      await open().start();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const received = (await listen()).video;
+      stream.forward();
+
+      await vi.waitFor(() => expect(received.length).toBeGreaterThan(25));
+      const [first, ...rest] = received.map(rtp => rtp.payload[1]);
+      expect(received[0].payload[0]).toBe(0x67);
+      expect(first).toBeGreaterThan(1);
+      expect(rest.slice(0, 25)).toEqual(
+        Array.from({ length: 25 }, (_, i) => first + i + 1)
+      );
+    });
+
+    describe('from a camera of any speed', () => {
+      type Receive = (packet: RtpPacket) => void;
+      let receive: Receive;
+      let sent: number[];
+      let internals: {
+        udp: unknown;
+        held: unknown[];
+        waitForPorts: () => Promise<void>;
+        forwardTrack: (track: unknown, kind: string) => void;
+      };
+      const send = (sequence: number, type: number, size = 1) =>
+        receive(packet(sequence, 3000, Buffer.alloc(size, type)));
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        sent = [];
+        internals = open() as unknown as typeof internals;
+        internals.udp = {
+          send: (data: Buffer) =>
+            sent.push(RtpPacket.deSerialize(data).header.sequenceNumber),
+          close: () => undefined,
+        };
+        internals.forwardTrack(
+          { onReceiveRtp: { subscribe: (fn: Receive) => (receive = fn) } },
+          'video'
         );
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('sends what it kept in batches, new packets after it', async () => {
+        for (let i = 1; i <= 70; i++) {
+          send(i, i === 1 ? 0x67 : 0x41);
+        }
+        internals.waitForPorts = async () => undefined;
         stream.forward();
-        const data = await new Promise<Buffer>(resolve =>
-          socket.once('message', resolve)
-        );
-        socket.close();
-        const rtp = RtpPacket.deSerialize(data);
-        expect(rtp.header.payloadType).toBe(Number(payloadType));
-        return rtp.payload.toString();
-      })
-    );
-    expect(received).toEqual(['video', 'audio']);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toHaveLength(32);
+        send(71, 0x41);
+        vi.advanceTimersByTime(5);
+        send(72, 0x67);
+        vi.advanceTimersByTime(5);
+        send(73, 0x41);
+        expect(sent).toEqual(Array.from({ length: 73 }, (_, i) => i + 1));
+      });
+
+      it('drops a keyframe interval that is too large to keep', () => {
+        send(1, 0x67);
+        for (let i = 2; i < 12; i++) {
+          send(i, 0x41, 1024 * 1024);
+        }
+        expect(internals.held).toHaveLength(0);
+        send(12, 0x67);
+        send(13, 0x41);
+        expect(internals.held).toHaveLength(2);
+      });
+
+      it('keeps nothing once stopped', async () => {
+        send(1, 0x67);
+        await stream.stop();
+        expect(internals.held).toHaveLength(0);
+      });
+    });
+
+    it('sends the media even when it cannot check the ports', async () => {
+      sendKeyframes(1_000);
+      await open().start();
+      const received = (await listen()).video;
+      const connect = vi
+        .spyOn(dgram.Socket.prototype, 'connect')
+        .mockImplementation(() => {
+          throw new Error('EMFILE');
+        });
+      stream.forward();
+      await vi.waitFor(() => expect(received).not.toHaveLength(0));
+      expect(received[0].payload[0]).toBe(0x67);
+      connect.mockRestore();
+    });
+
+    it('fills the time before the first audio with silence', async () => {
+      sendKeyframes(1_000);
+      camera.audioAfter = 20;
+      await open(true).start();
+      const received = (await listen()).audio;
+      stream.forward();
+
+      const isAudio = (rtp: RtpPacket) => rtp.payload.toString() === 'audio';
+      await vi.waitFor(() => expect(received.some(isAudio)).toBe(true));
+      const silent = received.findIndex(isAudio);
+      // 20 packets of video, 10 ms apart or a little more.
+      expect(silent).toBeGreaterThanOrEqual(9);
+      expect(silent).toBeLessThan(25);
+      const steps = received
+        .slice(1, silent + 1)
+        .map(({ header }, i) => [
+          header.sequenceNumber - received[i].header.sequenceNumber,
+          header.timestamp - received[i].header.timestamp,
+        ]);
+      expect(
+        steps.every(([n, ticks]) => (n & 0xffff) === 1 && ticks === 960)
+      ).toBe(true);
+    });
   });
 
   it('drops H.264 parameters it does not expect', async () => {

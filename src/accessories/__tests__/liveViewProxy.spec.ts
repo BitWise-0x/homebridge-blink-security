@@ -54,8 +54,10 @@ const webRtc = vi.hoisted(() => ({
   streams: [] as {
     stop: ReturnType<typeof vi.fn>;
     options: { audio: boolean };
+    endedAt?: number;
   }[],
   fail: false,
+  failures: [] as string[],
   failCode: 27,
   hang: false,
 }));
@@ -63,8 +65,12 @@ const webRtc = vi.hoisted(() => ({
 vi.mock('../../lib/webrtc.js', () => ({
   WebRtcStream: class {
     private abort?: (err: Error) => void;
+    endedAt?: number;
 
-    stop = vi.fn(async () => this.abort?.(new Error('stopped')));
+    stop = vi.fn(async () => {
+      this.endedAt = Date.now();
+      this.abort?.(new Error('stopped'));
+    });
 
     constructor(
       readonly endpoint: unknown,
@@ -74,7 +80,13 @@ vi.mock('../../lib/webrtc.js', () => ({
     }
 
     async start(): Promise<void> {
+      const failure = webRtc.failures.shift();
+      if (failure) {
+        this.endedAt = Date.now();
+        throw new Error(failure);
+      }
       if (webRtc.fail) {
+        this.endedAt = Date.now();
         throw new Error(`closed by Blink (code ${webRtc.failCode})`);
       }
       if (webRtc.hang) {
@@ -87,6 +99,7 @@ vi.mock('../../lib/webrtc.js', () => ({
 }));
 
 import { BlinkCameraDelegate } from '../cameraDelegate.js';
+import { sleep } from '../../lib/utils.js';
 import type { BlinkCamera } from '../../devices/camera.js';
 import { LIVE_VIEW_PENDING } from '../../devices/index.js';
 import type { HAP, Logger } from 'homebridge';
@@ -651,6 +664,7 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
   beforeEach(() => {
     webRtc.streams = [];
     webRtc.fail = false;
+    webRtc.failures = [];
     webRtc.failCode = 27;
     webRtc.hang = false;
   });
@@ -748,6 +762,138 @@ describe('BlinkCameraDelegate WebRTC live view', () => {
       }
       expect(camera.prefersWebRtc).toBe(true);
       expect(camera.getLiveViewURL).not.toHaveBeenCalled();
+    });
+
+    describe('opened again right after a view', () => {
+      const BUSY = 'closed by Blink (code 41, 307)';
+      const UNANSWERED = 'WebRTC answer timed out after 12000ms';
+
+      async function makeClosedView() {
+        const made = makeRelayDelegate();
+        made.camera.prefersWebRtc = true;
+        vi.mocked(sleep).mockImplementation(async ms => {
+          vi.setSystemTime(Date.now() + ms);
+        });
+        await made.open();
+        await made.internals.stopStream('s1');
+        webRtc.streams = [];
+        return made;
+      }
+
+      afterEach(() => {
+        vi.mocked(sleep).mockReset().mockResolvedValue(undefined);
+      });
+
+      it('waits for the camera to be free', async () => {
+        const { camera, log, open } = await makeClosedView();
+        vi.mocked(camera.signallingEndpoint).mockClear();
+        webRtc.failures = [BUSY, UNANSWERED, BUSY];
+        await expect(open()).resolves.toMatchObject({ isWebRtc: true });
+        expect(webRtc.streams).toHaveLength(4);
+        expect(camera.signallingEndpoint).toHaveBeenCalledTimes(4);
+        expect(log.info).toHaveBeenCalledWith(
+          expect.stringContaining('still busy')
+        );
+        expect(log.warn).not.toHaveBeenCalled();
+      });
+
+      it('shows the snapshot when it stays busy for 30 s', async () => {
+        const { camera, log, open } = await makeClosedView();
+        webRtc.fail = true;
+        webRtc.failCode = 41;
+        await expect(open()).resolves.toEqual({});
+        expect(webRtc.streams).toHaveLength(21);
+        expect(log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('code 41')
+        );
+        expect(camera.prefersWebRtc).toBe(true);
+      });
+
+      it('stops waiting when HomeKit stops the view', async () => {
+        const { internals, camera, log, open } = await makeClosedView();
+        vi.mocked(camera.signallingEndpoint).mockClear();
+        webRtc.fail = true;
+        webRtc.failCode = 41;
+        vi.mocked(sleep).mockImplementation(async () => {
+          internals.proxySessions.delete('s1');
+        });
+        await open();
+        expect(webRtc.streams).toHaveLength(1);
+        expect(camera.signallingEndpoint).toHaveBeenCalledOnce();
+        expect(log.warn).not.toHaveBeenCalled();
+      });
+
+      it("reports Blink's refusal when the sign-in fails", async () => {
+        const { camera, log, open } = await makeClosedView();
+        const endpoint = await camera.signallingEndpoint();
+        vi.mocked(camera.signallingEndpoint)
+          .mockResolvedValueOnce(endpoint)
+          .mockRejectedValueOnce(new Error('no token'));
+        webRtc.failures = [BUSY];
+        await expect(open()).resolves.toEqual({});
+        expect(log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('code 41')
+        );
+      });
+
+      it('waits for a view that ends while the next one opens', async () => {
+        const made = makeRelayDelegate();
+        made.camera.prefersWebRtc = true;
+        await made.open();
+        const [last] = webRtc.streams;
+        webRtc.failures = [BUSY];
+        made.camera.signallingEndpoint = vi.fn(async () => {
+          last.endedAt = Date.now();
+          return {
+            url: 'wss://signalling.example/ws',
+            headers: {},
+            deviceId: 1,
+          };
+        });
+        await expect(made.open()).resolves.toMatchObject({ isWebRtc: true });
+        expect(webRtc.streams).toHaveLength(3);
+      });
+
+      it('waits for a view HomeKit stopped while it was opening', async () => {
+        const made = makeRelayDelegate();
+        made.camera.prefersWebRtc = true;
+        webRtc.hang = true;
+        const opening = made.open();
+        await vi.waitFor(() => expect(webRtc.streams).toHaveLength(1));
+        await made.internals.stopStream('s1');
+        await opening;
+        webRtc.hang = false;
+        webRtc.failures = [BUSY];
+        await expect(made.open()).resolves.toMatchObject({ isWebRtc: true });
+        expect(webRtc.streams).toHaveLength(3);
+      });
+
+      it('does not wait after a view that was never answered', async () => {
+        const { open } = makeRelayDelegate();
+        webRtc.failures = [UNANSWERED, UNANSWERED];
+        await open();
+        await open();
+        await open();
+        expect(webRtc.streams).toHaveLength(2);
+      });
+
+      it('does not wait for any other failure', async () => {
+        const { open } = await makeClosedView();
+        webRtc.failures = ['the answer has no video'];
+        await expect(open()).resolves.toEqual({});
+        expect(webRtc.streams).toHaveLength(1);
+      });
+
+      it('does not wait once the last view is 30 s old', async () => {
+        const { open } = await makeClosedView();
+        vi.setSystemTime(Date.now() + 30_000);
+        webRtc.failures = [BUSY];
+        await expect(open()).resolves.toEqual({});
+        // Nor does a refused view make the next one wait.
+        webRtc.failures = [BUSY];
+        await expect(open()).resolves.toEqual({});
+        expect(webRtc.streams).toHaveLength(2);
+      });
     });
 
     it('requests no liveview during the relay session', async () => {
