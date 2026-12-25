@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.0-beta.6](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.5...v2.5.0-beta.6) (2026-12-25)
+
+### Bug Fixes
+
+* **liveview:** let Blink read the close of a WebRTC view ([3c97371](https://github.com/BitWise-0x/homebridge-blink-security/commit/3c97371c46cb4c34fef4b3f5c09889c5101fb444))
+
 ## [2.5.0-beta.5](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0-beta.4...v2.5.0-beta.5) (2026-12-25)
 
 ### Bug Fixes
