@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.4.9](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.8...v2.4.9) (2026-12-25)
+
+### Bug Fixes
+
+* **motion:** ignore live view clips when detecting motion ([e645641](https://github.com/BitWise-0x/homebridge-blink-security/commit/e645641526e51e6788d4b34015276037a32ecd8b))
+
 ## [2.4.9-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.4.8...v2.4.9-beta.1) (2026-12-24)
 
 ### Bug Fixes
