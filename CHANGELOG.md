@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.2-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.1...v2.5.2-beta.1) (2026-12-27)
+
+### Bug Fixes
+
+* **liveview:** do not blame audio settings when Blink ends a stream early ([9427d45](https://github.com/BitWise-0x/homebridge-blink-security/commit/9427d45e41fce028f1a3458832b52f1c6fcdfe70))
+
 ## [2.5.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.0...v2.5.1) (2026-12-25)
 
 ### Bug Fixes
