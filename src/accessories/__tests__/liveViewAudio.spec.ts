@@ -309,7 +309,7 @@ describe('IMMI live view audio', () => {
   });
 
   it('restarts 0-channel audio in place without retryStream', async () => {
-    const { internals } = makeDelegate(true);
+    const { internals, log } = makeDelegate(true);
     primeImmiSession(internals);
 
     await internals.startStream('s1', VIDEO, AUDIO);
@@ -325,6 +325,9 @@ describe('IMMI live view audio', () => {
     await Promise.resolve();
 
     expect(internals.audioDisabledSessions.has('s1')).toBe(true);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Audio unavailable')
+    );
     expect(internals.retryStream).not.toHaveBeenCalled();
     expect(spawned.calls.length).toBe(2);
     // The in-place restart drops audio: the second ffmpeg is video-only.
@@ -394,7 +397,7 @@ describe('IMMI tunnel closed before the stream starts', () => {
   });
 
   it('keeps audio for the retry when ffmpeg saw none on a closed tunnel', async () => {
-    const { internals } = makeDelegate(true);
+    const { internals, log } = makeDelegate(true);
     primeImmiSession(internals);
     await internals.startStream('s1', VIDEO, AUDIO);
     const proxy = internals.proxySessions.get('s1')!.proxyServer as {
@@ -410,6 +413,9 @@ describe('IMMI tunnel closed before the stream starts', () => {
       expect(internals.retryStream).toHaveBeenCalledWith('s1', VIDEO, AUDIO)
     );
     expect(internals.audioDisabledSessions.has('s1')).toBe(false);
+    expect(log.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Audio unavailable')
+    );
     expect(
       internals.controller!.forceStopStreamingSession
     ).not.toHaveBeenCalled();
