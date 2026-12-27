@@ -870,9 +870,6 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
         msg.includes('0 channels')
       ) {
         zeroChannelAudioHandled = true;
-        this.log.warn(
-          `${this.blinkCamera.name} - Audio unavailable, restarting Live View without audio. Enable Audio Streaming in the Blink app (Device Settings → Privacy) to use audio.`
-        );
         this.restartWithoutAudio(sessionID, video, audio).catch(err =>
           this.log.error(
             `${this.blinkCamera.name} - Audio-disable restart failed: ${err}`
@@ -1009,10 +1006,21 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     video: VideoInfo,
     audio: AudioInfo
   ): Promise<void> {
-    this.audioDisabledSessions.add(sessionID);
+    const proxy = this.proxySessions.get(sessionID);
+    const tunnel =
+      proxy?.isImmi && proxy.proxyServer
+        ? (proxy.proxyServer as ImmiTunnel)
+        : undefined;
+    // On a closed tunnel ffmpeg found no audio parameters because the relay
+    // ended the stream early, not because the camera sends none.
+    if (!tunnel || tunnel.isAlive) {
+      this.audioDisabledSessions.add(sessionID);
+      this.log.warn(
+        `${this.blinkCamera.name} - Audio unavailable, restarting Live View without audio. Enable Audio Streaming in the Blink app (Device Settings → Privacy) to use audio.`
+      );
+    }
 
-    const current = this.proxySessions.get(sessionID);
-    if (current?.isRtsp || current?.isWebRtc) {
+    if (proxy?.isRtsp || proxy?.isWebRtc) {
       await this.retryStream(sessionID, video, audio);
       return;
     }
@@ -1021,16 +1029,6 @@ export class BlinkCameraDelegate implements CameraStreamingDelegate {
     // feed the replacement ffmpeg. Then kill the stalled ffmpeg — its exit
     // handler will run but with SIGKILL/null code it just clears the retry
     // counter and does nothing else.
-    const proxy = this.proxySessions.get(sessionID);
-    const tunnel =
-      proxy?.isImmi && proxy.proxyServer
-        ? (proxy.proxyServer as ImmiTunnel)
-        : undefined;
-    if (tunnel && !tunnel.isAlive) {
-      // ffmpeg found no audio parameters because the relay closed the stream
-      // early, not because the camera sends none.
-      this.audioDisabledSessions.delete(sessionID);
-    }
     const oldFfmpeg = this.ongoingSessions.get(sessionID);
     if (oldFfmpeg) {
       if (tunnel?.dataStream && oldFfmpeg.stdin) {
