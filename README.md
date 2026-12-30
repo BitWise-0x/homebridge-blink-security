@@ -43,14 +43,15 @@ The most comprehensive <a href="https://homebridge.io">Homebridge</a> plugin for
 | 📸 Blink Mini 2K+                                                        | `chickadee`                                | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
 | 🔦 Blink Wired Floodlight                                                | `superior`                                 | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                                                          |
 | 🚪 Blink Video Doorbell / Battery Doorbell 2K+ / Video Doorbell Wired 2K | `lotus`, `tulip`, `orchid`, `freesia`      | <ul><li>Live view (IMMI) + audio</li><li>Motion sensor</li><li>Snapshots</li><li>Doorbell press notification</li><li>Clip recording</li><li>Privacy mode</li><li>Motion enable/disable</li></ul>                                      |
-| 🚨 Blink Siren                                                           | siren                                      | <ul><li>On/off switch</li></ul>                                                                                                                                                                                                       |
+| 🚨 Blink Siren                                                           | siren                                      | <ul><li>On/off switch: on sounds the siren for 30 seconds, off stops it; the switch does not show whether it is sounding</li></ul>                                                                                                    |
 
 </div>
 
 > **Newer models work automatically.** Model types are listed for reference
 > only. The plugin routes each device by how the Blink account reports it,
 > not by its model string, so hardware released after this table is
-> supported without a plugin update. A type the plugin does not know yet is
+> supported without a plugin update, unless Blink lists it in a new device
+> group, which the log reports. A type the plugin does not know yet is
 > named in the startup log. Live view of the Blink Mini Pan-Tilt 2K+ (`dunlin`) uses
 > WebRTC and is experimental; Blink refuses new snapshots and motion settings
 > for this camera. If a device is missing or does not
@@ -86,6 +87,7 @@ graph TD
         immi_srv["<b>IMMI Server</b><br>TLS"]
         rtsp_srv["<b>RTSP Server</b><br>TLS :443"]
         rtc_srv["<b>WebRTC Signalling</b><br>WebSocket over TLS"]
+        push_srv["<b>Blink Push</b><br>Firebase Cloud Messaging"]
     end
 
     Home <-->|"HomeKit"| acc_sec
@@ -96,6 +98,7 @@ graph TD
     platform --> acc_sec & acc_cam & acc_door & acc_siren
     platform -->|"polling<br>status · motion · thumbs"| api
     platform -->|"token refresh"| auth
+    push_srv -->|"press · motion<br>(optional)"| platform
     auth --> api
 
     acc_cam & acc_door --> delegate
@@ -111,7 +114,7 @@ graph TD
     classDef default fill:#fdbe45,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
     classDef quiet fill:#1b221f,stroke:#2e3733,stroke-width:2px,color:#e7ece8
     linkStyle default stroke:#fdbe45,stroke-width:2px
-    class Home,ffmpeg,auth,api,immi_srv,rtsp_srv,rtc_srv quiet
+    class Home,ffmpeg,auth,api,immi_srv,rtsp_srv,rtc_srv,push_srv quiet
     style hb fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
     style cloud fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
     style pipe fill:transparent,stroke:#a96a19,stroke-width:1px,stroke-dasharray:5 4,color:#a96a19
@@ -121,20 +124,20 @@ graph TD
 
 ## Features
 
-- **Live view**: IMMI, RTSP and WebRTC streaming via ffmpeg with automatic keepalive (H.264 video, AAC-ELD audio). Optional re-encode of IMMI and WebRTC video with frequent keyframes for streams that stall in the Home app (`liveview-transcode`)
+- **Live view**: IMMI, RTSP and WebRTC streaming via ffmpeg with automatic keepalive (H.264 video, AAC-ELD audio). Optional re-encode of IMMI and WebRTC video with frequent keyframes for streams that stall in the Home app (`liveview-transcode`). A live view ends after 5 minutes
 - **Security system**: Arm/disarm per network, with optional manual arm switch and opt-in alarm triggering on motion (`enable-alarm-triggering`)
 - **Multi-network**: Supports multiple sync modules, each with independent arm/disarm
-- **Motion detection**: Motion events surfaced to HomeKit by polling the Blink cloud (configurable interval, with debounce). Detection trails the Blink app's own notification by roughly the clip upload time plus one poll cycle, or arrives within seconds from Blink's push notifications with `enable-push-notifications`
+- **Motion detection**: Motion events surfaced to HomeKit by polling the Blink cloud (configurable interval) while the system is armed; the sensor stays triggered for up to 90 seconds after the event. Detection trails the Blink app's own notification by roughly the clip upload time plus one poll cycle, or arrives within seconds from Blink's push notifications with `enable-push-notifications`
 - **Local storage motion**: Motion notifications without a Blink subscription. Accounts with no cloud storage use clips saved to the Sync Module's USB drive instead (`local-storage-motion`)
 - **Motion enable/disable**: Per-camera switch to turn motion detection on or off
-- **Snapshots**: Thumbnail refresh while the Home app is requesting snapshots, at most once per `camera-thumbnail-refresh-seconds` for each camera with motion detection enabled (armed or disarmed), with caching and retry. Refreshes wait while a live view is open
-- **Battery**: Battery level and low-battery alerts (Outdoor/Indoor models)
-- **Temperature**: Ambient temperature sensor (Outdoor/Indoor models)
+- **Snapshots**: Thumbnail refresh while the Home app is requesting snapshots, at most once per `camera-thumbnail-refresh-seconds` for each camera with motion detection enabled (armed or disarmed), with caching and retry. Offline and low-battery cameras are skipped, and refreshes wait while a live view is open
+- **Battery**: Battery level and low-battery alerts (Outdoor/Indoor and XT/XT2 models)
+- **Temperature**: Ambient temperature sensor (Outdoor/Indoor and XT/XT2 models)
 - **Doorbell press**: Doorbell button presses raised as HomeKit doorbell events, so HomePods chime and the Home app notifies. Found by cloud polling, like motion, or within a second or two from Blink's push notifications with `enable-push-notifications`, which also works without a Blink subscription
-- **Privacy mode**: Per-camera switch that hides the camera's thumbnail in the Home app
-- **Night vision**: IR illuminator toggle (Outdoor/Indoor models)
+- **Privacy mode**: Per-camera switch that hides the camera's thumbnail in the Home app. Live view still works, and the switch turns off when Homebridge restarts
+- **Night vision**: IR illuminator toggle (Outdoor/Indoor and XT/XT2 models)
 - **Clip recording**: Trigger a clip recording via momentary switch
-- **Live View clip saving**: Per-network `lv_save` toggle to save or suppress Live View clips
+- **Live View clip saving**: `lv-save` saves or suppresses Live View clips on every network
 - **One-way audio**: Listen-in on IMMI, RTSP and WebRTC cameras transcoded to AAC-ELD for HomeKit. Cameras with no microphone fall back to video-only automatically
 - **OAuth 2.0 + PKCE**: Token refresh and persistent sessions across restarts
 - **2FA**: One-time PIN verification for Blink's two-factor auth
@@ -148,7 +151,7 @@ graph TD
 
 ## Installation
 
-[Install Homebridge](https://github.com/homebridge/homebridge/wiki), add it to [Apple Home](https://github.com/homebridge/homebridge/blob/main/README.md#adding-homebridge-to-ios), then install and configure Homebridge Blink Security.
+[Install Homebridge](https://github.com/homebridge/homebridge/wiki), add it to [Apple Home](https://github.com/homebridge/homebridge/blob/latest/README.md#adding-homebridge-to-ios), then install and configure Homebridge Blink Security.
 
 ### Recommended
 
@@ -234,8 +237,8 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 | `username`                         | string  | _required_         | Blink account email                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `password`                         | string  | _required_         | Blink account password                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `pin`                              | string  |                    | 2FA verification code (only needed once)                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `hide-alarm`                       | boolean | `false`            | Hide the SecuritySystem accessory                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `enable-alarm-triggering`          | boolean | `false`            | Report the SecuritySystem as triggered when a camera detects motion while armed. Off by default: the triggered alert outranks per-camera motion notifications in HomeKit, so leaving it off keeps notifications camera-specific (tapping opens that camera's stream)                                                                                                                                                                                           |
+| `hide-alarm`                       | boolean | `false`            | Hide the Security System control. The accessory is removed only when `hide-manual-arm-switch` is also on                                                                                                                                                                                                                                                                                                                                                       |
+| `enable-alarm-triggering`          | boolean | `false`            | Report the SecuritySystem as triggered when a camera detects motion while armed. Off by default: the triggered alert outranks per-camera motion notifications in HomeKit, so leaving it off keeps notifications camera-specific (tapping opens that camera's stream). Doorbell motion does not trigger it, and nothing does in the first 60 seconds after arming                                                                                               |
 | `hide-manual-arm-switch`           | boolean | `false`            | Hide the manual arm/disarm switch                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `hide-temperature-sensor`          | boolean | `false`            | Hide temperature sensors on cameras                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `hide-enabled-switch`              | boolean | `false`            | Hide motion enabled/disabled switch                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -247,16 +250,16 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 | `liveview-transcode`               | boolean | `false`            | Re-encode IMMI and WebRTC Live View video with a keyframe every 2 seconds at the resolution and bitrate HomeKit negotiated, instead of passing the camera's H.264 through. Fixes a Live View that spins after packet loss and quality changes that have no effect, at the cost of CPU on the Homebridge host (about half a core per stream on a Raspberry Pi)                                                                                                  |
 | `audio-filter`                     | string  | `""`               | Optional ffmpeg audio filtergraph for Live View audio, passed verbatim to `-af` (e.g. `volume=2.0,alimiter=limit=0.95` to double volume without clipping). Blank leaves audio unprocessed. Requires `enable-audio`                                                                                                                                                                                                                                             |
 | `stream-address`                   | string  | `""`               | Advanced. Local IPv4 address HomeKit should use as the camera address for Live View. Blank picks the interface on the same subnet as the Home controller (useful on Docker/VM or multi-interface hosts). Ignored with a warning if the address is not on this host                                                                                                                                                                                             |
-| `lv-save`                          | boolean | `false`            | Save Live View clips to Blink cloud                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `lv-save`                          | boolean | `false`            | Save Live View clips to Blink cloud. Applied to every network at startup: `false` turns off "Save all Live Views" on the Blink account                                                                                                                                                                                                                                                                                                                         |
 | `disable-thumbnail-refresh`        | boolean | `false`            | Disable scheduled thumbnail refresh (a thumbnail is still refreshed after a live view ends)                                                                                                                                                                                                                                                                                                                                                                    |
-| `blink-status-polling-seconds`     | integer | `10`               | Seconds between Blink system refreshes (range 1-300). Default 10. Lower values may trigger Blink rate-limiting; higher values reduce API load but delay arm/disarm state updates                                                                                                                                                                                                                                                                               |
-| `camera-thumbnail-refresh-seconds` | integer | `3600`             | Minimum seconds between Blink cloud thumbnail refreshes per camera (HomeKit polls and is served cached thumbnails between refreshes). Applies to cameras with motion detection enabled, armed or disarmed                                                                                                                                                                                                                                                      |
-| `camera-status-polling-seconds`    | integer | `20`               | Camera status polling interval in seconds. Effective cadence rounds up to the next `blink-status-polling-seconds` tick                                                                                                                                                                                                                                                                                                                                         |
+| `blink-status-polling-seconds`     | integer | `10`               | Seconds between Blink system refreshes (range 1-300). Default 10. Lower values may trigger Blink rate-limiting; higher values reduce API load but delay arm/disarm state updates, which also wait for `camera-status-polling-seconds`                                                                                                                                                                                                                          |
+| `camera-thumbnail-refresh-seconds` | integer | `3600`             | Minimum seconds between Blink cloud thumbnail refreshes per camera (HomeKit polls and is served cached thumbnails between refreshes). Applies to cameras with motion detection enabled, armed or disarmed. `0` disables scheduled refresh                                                                                                                                                                                                                      |
+| `camera-status-polling-seconds`    | integer | `20`               | Camera and arm/disarm status polling interval in seconds. Effective cadence rounds up to the next `blink-status-polling-seconds` tick                                                                                                                                                                                                                                                                                                                          |
 | `camera-motion-polling-seconds`    | integer | `15`               | Motion detection polling interval in seconds. Effectively capped at `blink-status-polling-seconds`; a longer value would only add notification latency without reducing API load                                                                                                                                                                                                                                                                               |
 | `local-storage-motion`             | string  | `"auto"`           | Detect motion from Sync Module local (USB) storage clips on accounts without cloud clip storage. `"auto"` engages only while the cloud media list holds no clips or Blink refuses it; `"always"` / `"never"` force it on or off. Local clips are checked every ~20s, clips already on the drive at startup are never replayed as motion, and doorbell button presses are reported as motion on this path (Blink's local manifest does not distinguish presses) |
 | `enable-push-notifications`        | boolean | `false`            | Receive Blink push notifications so doorbell presses and camera motion reach HomeKit within seconds, presses also on accounts without a Blink subscription. Registers this plugin as a notification client on the Blink account (see [Push Notifications](#push-notifications))                                                                                                                                                                                |
 | `push-sign-in-callback`            | string  |                    | Only for the one-time push sign-in: the address of the page Blink lands on after signing in through the link in the log. Picked up on save; can be cleared once the log says signed in                                                                                                                                                                                                                                                                         |
-| `logging`                          | string  |                    | `"quiet"` suppresses routine chatter (thumbnail refresh, reconfigure, clip recording, sleep). `"verbose"` or `"debug"` for extended logging                                                                                                                                                                                                                                                                                                                    |
+| `logging`                          | string  |                    | `"quiet"` suppresses routine lines (startup and discovery, live view start, reconfigure and stop, doorbell presses, sirens, thumbnail refresh, clip recording, sleep). `"verbose"` or `"debug"` for extended logging                                                                                                                                                                                                                                           |
 
 ---
 
@@ -267,7 +270,8 @@ Set `enable-push-notifications: false` and restart. The plugin signs the push cl
 
 ### Prerequisites
 
-- Node.js 22.12.0+, 24.0.0+, or 26.0.0+
+- Node.js 22.22.1+, 24.0.0+, or 26.0.0+
+- npm 11+
 - Homebridge 1.8.0+ or 2.0.0+
 
 FFmpeg is bundled via the [`ffmpeg-for-homebridge`](https://github.com/homebridge/ffmpeg-for-homebridge) dependency. No separate install is needed, and it ships with `libfdk_aac` enabled for AAC-ELD audio.
@@ -288,7 +292,7 @@ Automatically recompiles and restarts Homebridge on source changes:
 npm run watch
 ```
 
-This runs a local Homebridge instance in debug mode with the config at `./test/hbConfig/config.json`, copied from `config-template.json` on first run; add your Blink username and password to its platform block. The template serves the Homebridge UI on port 8581 without a login. The setup script uses BSD `sed`, so it runs on macOS. Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
+This runs a local Homebridge instance in debug mode with the config at `./test/hbConfig/config.json`. Create that file first, with your Blink username and password in its platform block. Output goes to `./test/hbConfig/homebridge.log`. The setup script uses BSD `sed`, so it runs on macOS. Stop any other Homebridge instances first to avoid port conflicts. The watch behavior can be adjusted in [`nodemon.json`](./nodemon.json).
 
 ### Linting & Formatting
 
@@ -325,17 +329,19 @@ Audio is opt-in. To enable it:
 2. Open the Blink app → Device Settings → Privacy → enable Audio Streaming for each camera
 3. Restart the child bridge
 
-> **Why audio is off by default.** If Audio Streaming is disabled in the Blink app, the camera sends malformed audio metadata that stalls the stream.
+> **Why audio is off by default.** If Audio Streaming is disabled in the Blink app, the camera sends malformed audio metadata that stalls the stream until the plugin restarts it without audio.
 
 ### Live View shows "Not responding"
 
-If Live View spins and eventually shows "Not responding" in the Home app, the most common cause is audio being enabled in plugin config while Audio Streaming is disabled in the Blink app for that camera. Either enable Audio Streaming in the Blink app, or set `enable-audio: false` in plugin config.
+If Live View spins and eventually shows "Not responding" in the Home app, check the audio settings: with audio enabled in plugin config and Audio Streaming disabled in the Blink app for that camera, Live View restarts without audio, which delays the picture. Either enable Audio Streaming in the Blink app, or set `enable-audio: false` in plugin config.
 
 On a host with more than one network (Docker under a VM, a NAT address plus a bridged LAN address), Live View can also fail because HomeKit is given an address it cannot reach. The plugin picks the interface on the Home controller's subnet automatically. If that still picks the wrong one, set `stream-address` to the host's LAN IPv4 address.
 
 If Live View starts but shows a spinner after a few seconds, or looks the same whatever quality the Home app asks for, the camera's own keyframe interval is too long for HomeKit to recover from a lost packet. Set `liveview-transcode: true` to re-encode the stream with frequent keyframes; it costs CPU on the Homebridge host.
 
 ### No HomeKit notifications at all
+
+Motion is reported only while the system is armed.
 
 Notification preferences live in iOS, not in the plugin, and they are per accessory and default to off for new accessories. To enable them for each camera:
 
@@ -355,7 +361,7 @@ The Blink app is notified by Blink's push service the moment a camera starts rec
 
 ### No motion notifications without a Blink subscription
 
-Accounts without a cloud storage plan have an empty cloud media list, so cloud polling finds nothing to report. Put a USB drive in the Sync Module and enable Local Storage in the Blink app; the plugin then detects motion from the sync module's local storage manifest instead. The startup log shows what the plugin sees, e.g. `Local storage: compatible=true, enabled=true, status=active`. The `local-storage-motion` option controls the fallback; the default `auto` engages it only while the cloud media list holds no clips or Blink refuses it. Motion from [push notifications](#push-notifications) does not depend on the cloud media list either.
+Accounts without a cloud storage plan have an empty cloud media list, so cloud polling finds nothing to report. Put a USB drive in the Sync Module and enable Local Storage in the Blink app; the plugin then detects motion from the sync module's local storage manifest instead. The startup log shows what the plugin sees, e.g. `Local storage: compatible=true, enabled=true, status=active` (hidden with `logging: "quiet"`). The `local-storage-motion` option controls the fallback; the default `auto` engages it only while the cloud media list holds no clips or Blink refuses it. Motion from [push notifications](#push-notifications) does not depend on the cloud media list either.
 
 ### Doorbell does not ring without a Blink subscription
 
@@ -375,7 +381,11 @@ Look for `Blink push notifications connected` after the last start. If the log s
 
 ### Live View refused by Blink
 
-The log shows `LiveView refused by Blink:` with Blink's reason, and the Home app shows the last thumbnail. Check that the camera is online in the Blink app. Cameras that stream over WebRTC log `LiveView: could not open` with the reason instead.
+The log shows `LiveView refused by Blink:` or `LiveView request failed:` with Blink's reason, and the Home app shows the last thumbnail. Check that the camera is online in the Blink app. A stream that cannot be opened logs `LiveView: could not open` with the reason.
+
+### Log says `switching to WebRTC`
+
+Blink moved the camera to a WebRTC relay. Live views show a snapshot until the relay session named in the log line ends (usually 5 minutes), then stream over WebRTC.
 
 ### Log says a device type is not in the known list
 

@@ -29,7 +29,7 @@
       },
       "hide-alarm": {
         "title": "Hide Alarm (Security System)",
-        "placeholder": true,
+        "placeholder": false,
         "description": "When combined with the arm switch (used for automation), the Security System will have to be controlled by the Blink App.",
         "type": "boolean"
       },
@@ -41,7 +41,7 @@
       },
       "hide-manual-arm-switch": {
         "title": "Hide Sync Module Arm Switch",
-        "placeholder": true,
+        "placeholder": false,
         "description": "The Sync Module Arm switch allows for automations to arm / disarm all cameras associated with a sync module.",
         "type": "boolean"
       },
@@ -98,14 +98,14 @@
         "minimum": 1,
         "maximum": 300,
         "placeholder": "10",
-        "description": "Interval (seconds) between Blink system refreshes (range 1–300). Default 10. Lower values may trigger Blink rate-limiting; higher values reduce API load but delay arm/disarm state updates."
+        "description": "Interval (seconds) between Blink system refreshes (range 1–300). Default 10. Lower values may trigger Blink rate-limiting; higher values reduce API load but delay arm/disarm state updates, which also wait for Camera Status Polling."
       },
       "camera-thumbnail-refresh-seconds": {
         "title": "Camera Thumbnail Refresh (seconds)",
         "type": "integer",
         "minimum": 0,
         "placeholder": "3600",
-        "description": "Minimum interval (seconds) between Blink cloud thumbnail refreshes per camera. Controls how often the plugin asks a camera to capture a new thumbnail, not how often HomeKit displays them. HomeKit's own snapshot polling (~10s while the Home app is foregrounded, ~60s backgrounded) is served from cache between refreshes. Scheduled refreshes only happen while HomeKit is requesting snapshots, for cameras with motion detection enabled, armed or disarmed. Default 3600. Ignored if auto refresh is disabled."
+        "description": "Minimum interval (seconds) between Blink cloud thumbnail refreshes per camera. Controls how often the plugin asks a camera to capture a new thumbnail, not how often HomeKit displays them. HomeKit's own snapshot polling (~10s while the Home app is foregrounded, ~60s backgrounded) is served from cache between refreshes. Scheduled refreshes only happen while HomeKit is requesting snapshots, for cameras with motion detection enabled, armed or disarmed. Default 3600. 0 disables scheduled refresh. Ignored if auto refresh is disabled."
       },
       "camera-status-polling-seconds": {
         "title": "Camera Status Polling (seconds)",
@@ -119,7 +119,7 @@
         "type": "integer",
         "minimum": 0,
         "placeholder": "15",
-        "description": "Camera motion detection does not update live and must be fetched periodically. By default this is done every 15 seconds."
+        "description": "Camera motion detection does not update live and must be fetched periodically. Capped at the Blink Status Polling interval, so every 10 seconds by default."
       },
       "logging": {
         "title": "Advanced Logging",

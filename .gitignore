@@ -131,5 +131,7 @@ test/hbConfig
 
 # Claude Code local
 .claude
+.mcp/
+.mcp.json
 CLAUDE.md
 CLAUDE.local.md
