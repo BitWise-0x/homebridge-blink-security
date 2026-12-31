@@ -151,6 +151,8 @@ graph TD
 
 ## Installation
 
+Requires Node.js 22.12.0+, 24.0.0+, or 26.0.0+ and Homebridge 1.8.0+ or 2.0.0+.
+
 [Install Homebridge](https://github.com/homebridge/homebridge/wiki), add it to [Apple Home](https://github.com/homebridge/homebridge/blob/latest/README.md#adding-homebridge-to-ios), then install and configure Homebridge Blink Security.
 
 ### Recommended
