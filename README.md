@@ -162,7 +162,7 @@ graph TD
 3. Configure your Blink credentials through the settings panel.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot1.png?v=3" width="400" alt="Blink Security plugin settings in the Homebridge UI" />
+  <img src="https://raw.githubusercontent.com/BitWise-0x/homebridge-blink-security/main/homebridge-ui/public/screenshot1.png?v=4" width="400" alt="Blink Security plugin settings in the Homebridge UI" />
 </p>
 
 <p align="center">
