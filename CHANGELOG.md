@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [2.5.4](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.3...v2.5.4) (2027-01-02)
+
+### Bug Fixes
+
+* **logging:** use routineInfo for doorbell press push ([#181](https://github.com/BitWise-0x/homebridge-blink-security/issues/181)) ([4042402](https://github.com/BitWise-0x/homebridge-blink-security/commit/40424023599ba2260a648932e9f89cb62e494882))
+
 ## [2.5.4-beta.1](https://github.com/BitWise-0x/homebridge-blink-security/compare/v2.5.3...v2.5.4-beta.1) (2027-01-02)
 
 ### Bug Fixes
