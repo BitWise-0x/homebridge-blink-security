@@ -247,7 +247,11 @@ export class Blink {
     }
     const fired = doorbell.notifyPress(pushEventTime(event));
     if (fired) {
-      this.log.info(`${doorbell.name} - Doorbell pressed (push)`);
+      routineInfo(
+        this.log,
+        this.options,
+        `${doorbell.name} - Doorbell pressed (push)`
+      );
     }
   }
 
